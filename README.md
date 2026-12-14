@@ -8,6 +8,7 @@ Headless Raspberry Pi 4 provisioning, OS flashing, and setup tooling for the **R
 .
 ├── images/          # Place Raspberry Pi OS images (.img, .img.xz, .img.gz) here (gitignored, kept via .gitkeep)
 ├── flash_tui/       # Cross-platform Rust + Ratatui terminal UI flasher (Linux, macOS, Windows)
+├── camera_web/      # Lightweight Go + MediaMTX WebRTC camera console (http://<host>.local/camera)
 ├── LICENSE          # MIT License
 └── README.md
 ```
@@ -105,11 +106,36 @@ The Pi's `eth0` is preconfigured for DHCP. Connect an RJ45 cable directly betwee
 
 ---
 
+## `camera_web` — Lightweight WebRTC Camera Console (`Go` + `MediaMTX`)
+
+`camera_web` provides a responsive browser dashboard at **`http://<hostname>.local/camera`** (e.g., `http://raspbpi4.local/camera` or `http://192.168.1.21/camera`) using **MediaMTX** (~28 MB) + a single static **Go** binary (~6.1 MB with embedded HTML/CSS/JS) — total footprint **under ~35 MB** on the Pi 4.
+
+### Capabilities
+- **Hardware H.264 WebRTC streaming (~200 ms latency)** via MediaMTX native `rpiCamera` support (works on desktop & mobile browsers with minimal Wi-Fi bandwidth and CPU).
+- **Camera ON / OFF toggle**: cleanly powers down the sensor when idle.
+- **Full Camera Module 3 (IMX708) controls**: Autofocus mode (`continuous` / `auto` / `manual`), manual lens focus slider, AF range & speed, hardware **HDR**, exposure/shutter/gain, white balance (AWB), brightness/contrast/saturation/sharpness, H/V flip, resolution, FPS, and H.264 bitrate.
+- **Space-saving H.264 `.mp4` recording & snapshots**: toggle recording ON/OFF, download or delete recordings, and capture instant JPEG snapshots right from the browser.
+- **Live Pi telemetry**: CPU temperature, SD card free space, and active viewer count.
+
+### One-Command Deploy from Your Laptop to the Raspberry Pi 4
+```bash
+cd camera_web/deploy
+./deploy_to_pi.sh rodentcam@192.168.1.21
+```
+This cross-compiles `rodentcam-web` for `linux/arm64`, installs the official ARM64 MediaMTX binary on the Pi, configures and starts `mediamtx.service` and `rodentcam-web.service` (on port 80 via `CAP_NET_BIND_SERVICE`), and prints the live URL:
+- `http://raspbpi4.local/camera` (or `http://192.168.1.21/camera`)
+- RTSP feed (for VLC / OpenCV / AI pipelines): `rtsp://192.168.1.21:8554/cam`
+
+---
+
 ## Running Tests
 
 ```bash
-cd flash_tui
-cargo test
+# Rust flash_tui tests
+cd flash_tui && cargo test
+
+# Go camera_web tests
+cd ../camera_web && go test ./...
 ```
 
 ## License
