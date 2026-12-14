@@ -8,7 +8,6 @@ Headless Raspberry Pi 4 provisioning, OS flashing, and setup tooling for the **R
 .
 ├── images/          # Place Raspberry Pi OS images (.img, .img.xz, .img.gz) here (gitignored, kept via .gitkeep)
 ├── flash_tui/       # Cross-platform Rust + Ratatui terminal UI flasher (Linux, macOS, Windows)
-├── flash_pi4.sh     # Linux bash helper script (supports NetworkManager Wi-Fi import & RJ45 sharing setup)
 ├── LICENSE          # MIT License
 └── README.md
 ```
