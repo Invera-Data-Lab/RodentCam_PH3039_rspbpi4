@@ -211,6 +211,7 @@ python3 - <<'PYEOF'
 import os
 import subprocess
 import sys
+import uuid
 import yaml
 
 boot_dir = os.environ["MNT_BOOT"]
@@ -229,7 +230,7 @@ candidate_profiles = [
     "UOC Staff",
 ]
 
-access_points = {}
+wifi_entries = []
 for profile in candidate_profiles:
     try:
         ssid = subprocess.check_output(
@@ -242,18 +243,20 @@ for profile in candidate_profiles:
             text=True,
             stderr=subprocess.DEVNULL,
         ).strip()
-        if ssid and psk:
-            access_points[ssid] = {"password": psk}
+        if ssid:
+            wifi_entries.append((ssid, psk))
             print(f"      Added Wi-Fi network: {ssid}")
-        elif ssid:
-            access_points[ssid] = {}
-            print(f"      Added open Wi-Fi network: {ssid}")
     except subprocess.CalledProcessError:
         print(f"      Skipped (not found in NetworkManager): {profile}")
 
-if not access_points:
+if not wifi_entries:
     print("ERROR: Could not read any of the requested Wi-Fi profiles from NetworkManager.", file=sys.stderr)
     sys.exit(1)
+
+# Netplan's NetworkManager backend on Trixie drops extra APs when multiple SSIDs share wlan0,
+# so configure eth0 + primary Wi-Fi here and write all SSIDs as individual .nmconnection files.
+primary_ssid, primary_psk = wifi_entries[0]
+primary_ap = {"password": primary_psk} if primary_psk else {}
 
 network_config = {
     "network": {
@@ -270,11 +273,45 @@ network_config = {
                 "dhcp4": True,
                 "optional": True,
                 "regulatory-domain": wifi_country,
-                "access-points": access_points,
+                "access-points": {primary_ssid: primary_ap},
             }
         },
     }
 }
+
+write_files = []
+for idx, (ssid, psk) in enumerate(wifi_entries, start=1):
+    nm_lines = [
+        "[connection]",
+        f"id=wifi-{idx:02d}-{ssid}",
+        f"uuid={uuid.uuid4()}",
+        "type=wifi",
+        "autoconnect=true",
+        "",
+        "[wifi]",
+        "mode=infrastructure",
+        f"ssid={ssid}",
+    ]
+    if psk:
+        nm_lines += ["", "[wifi-security]", "key-mgmt=wpa-psk", f"psk={psk}"]
+    nm_lines += [
+        "",
+        "[ipv4]",
+        "method=auto",
+        "",
+        "[ipv6]",
+        "addr-gen-mode=default",
+        "method=auto",
+        "",
+        "[proxy]",
+        "",
+    ]
+    write_files.append({
+        "path": f"/etc/NetworkManager/system-connections/pi-wifi-{idx:02d}.nmconnection",
+        "owner": "root:root",
+        "permissions": "0600",
+        "content": "\n".join(nm_lines),
+    })
 
 user_entry = {
     "name": pi_user,
@@ -299,16 +336,18 @@ user_data = {
     "enable_ssh": True,
     "ssh_pwauth": True,
     "users": [user_entry],
+    "write_files": write_files,
     "bootcmd": [
-        ["rfkill", "unblock", "wifi"],
+        "rfkill unblock wifi",
     ],
     "runcmd": [
-        ["raspi-config", "nonint", "do_wifi_country", wifi_country],
-        ["rfkill", "unblock", "wifi"],
-        ["nmcli", "radio", "wifi", "on"],
-        ["sh", "-c", "nmcli device wifi rescan || true"],
-        ["systemctl", "enable", "--now", "avahi-daemon"],
-        ["systemctl", "enable", "--now", "ssh"],
+        f"raspi-config nonint do_wifi_country {wifi_country}",
+        "rfkill unblock wifi",
+        "nmcli radio wifi on",
+        "nmcli connection reload",
+        "nmcli device wifi rescan || true",
+        "systemctl enable --now avahi-daemon",
+        "systemctl enable --now ssh",
     ],
 }
 

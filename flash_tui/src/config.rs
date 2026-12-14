@@ -64,9 +64,34 @@ pub fn validate_country_code(code: &str) -> Result<()> {
     Ok(())
 }
 
+/// Resolve the invoking desktop user's home directory even when launched under `sudo`.
+fn effective_user_home_dir() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        if let Ok(sudo_user) = std::env::var("SUDO_USER") {
+            if !sudo_user.is_empty() && sudo_user != "root" {
+                if let Ok(c_user) = std::ffi::CString::new(sudo_user) {
+                    unsafe {
+                        let pw = libc::getpwnam(c_user.as_ptr());
+                        if !pw.is_null() && !(*pw).pw_dir.is_null() {
+                            let dir = std::ffi::CStr::from_ptr((*pw).pw_dir)
+                                .to_string_lossy()
+                                .into_owned();
+                            if !dir.is_empty() {
+                                return Some(PathBuf::from(dir));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dirs::home_dir()
+}
+
 /// Detect an existing SSH public key on Linux, macOS, or Windows (`~/.ssh/id_ed25519.pub` or `id_rsa.pub`).
 pub fn detect_local_ssh_pubkey() -> Option<(PathBuf, String)> {
-    let home = dirs::home_dir()?;
+    let home = effective_user_home_dir()?;
     let ssh_dir = home.join(".ssh");
     for name in ["id_ed25519.pub", "id_rsa.pub"] {
         let p = ssh_dir.join(name);
@@ -125,6 +150,10 @@ struct NetplanAp {
 }
 
 /// Generate a Netplan v2 `network-config` YAML file for Raspberry Pi OS Trixie (NetworkManager renderer).
+/// Note: Netplan's NetworkManager backend on Trixie drops extra APs when multiple SSIDs are listed
+/// under one `wlan0` block, so `network-config` configures `eth0` DHCP + regulatory domain (and
+/// primary Wi-Fi if present), while ALL Wi-Fi networks are provisioned individually as NetworkManager
+/// `.nmconnection` keyfiles via `user-data` `write_files:`.
 pub fn render_network_config(cfg: &PiConfig) -> Result<String> {
     let mut ethernets = BTreeMap::new();
     ethernets.insert(
@@ -135,18 +164,15 @@ pub fn render_network_config(cfg: &PiConfig) -> Result<String> {
         },
     );
 
-    let wifis = if cfg.wifi_networks.is_empty() {
-        None
-    } else {
+    let wifis = cfg.wifi_networks.first().map(|primary| {
         let mut aps = BTreeMap::new();
-        for net in &cfg.wifi_networks {
-            let pw = if net.password.is_empty() {
-                None
-            } else {
-                Some(net.password.clone())
-            };
-            aps.insert(net.ssid.clone(), NetplanAp { password: pw });
-        }
+        let pw = if primary.password.is_empty() {
+            None
+        } else {
+            Some(primary.password.clone())
+        };
+        aps.insert(primary.ssid.clone(), NetplanAp { password: pw });
+
         let mut map = BTreeMap::new();
         map.insert(
             "wlan0".to_string(),
@@ -157,8 +183,8 @@ pub fn render_network_config(cfg: &PiConfig) -> Result<String> {
                 access_points: aps,
             },
         );
-        Some(map)
-    };
+        map
+    });
 
     let root = NetplanRoot {
         network: NetplanBody {
@@ -171,6 +197,14 @@ pub fn render_network_config(cfg: &PiConfig) -> Result<String> {
 
     let yaml = serde_yaml::to_string(&root)?;
     Ok(yaml)
+}
+
+#[derive(Serialize)]
+struct CloudInitWriteFile {
+    path: String,
+    owner: &'static str,
+    permissions: &'static str,
+    content: String,
 }
 
 #[derive(Serialize)]
@@ -194,8 +228,54 @@ struct CloudInitUserData {
     enable_ssh: bool,
     ssh_pwauth: bool,
     users: Vec<CloudInitUser>,
-    bootcmd: Vec<Vec<String>>,
-    runcmd: Vec<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    write_files: Vec<CloudInitWriteFile>,
+    bootcmd: Vec<String>,
+    runcmd: Vec<String>,
+}
+
+/// Deterministic RFC-4122 formatted UUID derived from an index and SSID.
+fn deterministic_wifi_uuid(idx: usize, ssid: &str) -> String {
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for b in format!("rodentcam-wifi-{}-{}", idx, ssid).bytes() {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 = h2.wrapping_mul(0x100000001b3);
+        h2 ^= (b as u64).rotate_left(3);
+    }
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&h1.to_be_bytes());
+    bytes[8..].copy_from_slice(&h2.to_be_bytes());
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 1
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3],
+        bytes[4], bytes[5],
+        bytes[6], bytes[7],
+        bytes[8], bytes[9],
+        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+    )
+}
+
+fn render_nmconnection(idx: usize, net: &WifiNetwork) -> String {
+    let uuid = deterministic_wifi_uuid(idx, &net.ssid);
+    let mut out = format!(
+        "[connection]\nid=wifi-{:02}-{}\nuuid={}\ntype=wifi\nautoconnect=true\n\n[wifi]\nmode=infrastructure\nssid={}\n",
+        idx + 1,
+        net.ssid.replace(['\n', '\r'], ""),
+        uuid,
+        net.ssid.replace(['\n', '\r'], ""),
+    );
+    if !net.password.is_empty() {
+        out.push_str(&format!(
+            "\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={}\n",
+            net.password.replace(['\n', '\r'], "")
+        ));
+    }
+    out.push_str("\n[ipv4]\nmethod=auto\n\n[ipv6]\naddr-gen-mode=default\nmethod=auto\n\n[proxy]\n");
+    out
 }
 
 /// Generate a `#cloud-config` `user-data` file compatible with Raspberry Pi OS Trixie.
@@ -221,6 +301,22 @@ pub fn render_user_data(cfg: &PiConfig, pass_hash: &str) -> Result<String> {
         ssh_authorized_keys: ssh_keys,
     };
 
+    let write_files: Vec<CloudInitWriteFile> = cfg
+        .wifi_networks
+        .iter()
+        .enumerate()
+        .map(|(idx, net)| CloudInitWriteFile {
+            path: format!(
+                "/etc/NetworkManager/system-connections/pi-wifi-{:02}.nmconnection",
+                idx + 1
+            ),
+            owner: "root:root",
+            permissions: "0600",
+            content: render_nmconnection(idx, net),
+        })
+        .collect();
+
+    // Use single shell command strings so PyYAML 1.1 never parses bare `on` as boolean `True`.
     let doc = CloudInitUserData {
         hostname: cfg.hostname.clone(),
         manage_etc_hosts: true,
@@ -228,33 +324,16 @@ pub fn render_user_data(cfg: &PiConfig, pass_hash: &str) -> Result<String> {
         enable_ssh: true,
         ssh_pwauth: true,
         users: vec![user],
-        bootcmd: vec![vec!["rfkill".into(), "unblock".into(), "wifi".into()]],
+        write_files,
+        bootcmd: vec!["rfkill unblock wifi".to_string()],
         runcmd: vec![
-            vec![
-                "raspi-config".into(),
-                "nonint".into(),
-                "do_wifi_country".into(),
-                country,
-            ],
-            vec!["rfkill".into(), "unblock".into(), "wifi".into()],
-            vec!["nmcli".into(), "radio".into(), "wifi".into(), "on".into()],
-            vec![
-                "sh".into(),
-                "-c".into(),
-                "nmcli device wifi rescan || true".into(),
-            ],
-            vec![
-                "systemctl".into(),
-                "enable".into(),
-                "--now".into(),
-                "avahi-daemon".into(),
-            ],
-            vec![
-                "systemctl".into(),
-                "enable".into(),
-                "--now".into(),
-                "ssh".into(),
-            ],
+            format!("raspi-config nonint do_wifi_country {}", country),
+            "rfkill unblock wifi".to_string(),
+            "nmcli radio wifi on".to_string(),
+            "nmcli connection reload".to_string(),
+            "nmcli device wifi rescan || true".to_string(),
+            "systemctl enable --now avahi-daemon".to_string(),
+            "systemctl enable --now ssh".to_string(),
         ],
     };
 
@@ -320,6 +399,15 @@ mod tests {
         let parsed_ud: serde_yaml::Value = serde_yaml::from_str(&ud_yaml).expect("valid yaml");
         assert_eq!(parsed_ud["hostname"], "rpbpi4");
         assert_eq!(parsed_ud["enable_ssh"], true);
+        let wf = parsed_ud["write_files"].as_sequence().expect("write_files list");
+        assert_eq!(wf.len(), 2);
+        assert_eq!(wf[0]["permissions"], "0600");
+        assert!(wf[0]["content"].as_str().unwrap().contains("ssid=Think Tank Technologies"));
+        assert!(wf[1]["content"].as_str().unwrap().contains("ssid=TSS_s20_plus"));
+        let runcmd = parsed_ud["runcmd"].as_sequence().expect("runcmd list");
+        assert!(runcmd.iter().all(|v| v.is_string()));
+        assert!(runcmd.iter().any(|v| v.as_str() == Some("nmcli radio wifi on")));
+        assert!(runcmd.iter().any(|v| v.as_str() == Some("nmcli connection reload")));
     }
 
     #[test]
