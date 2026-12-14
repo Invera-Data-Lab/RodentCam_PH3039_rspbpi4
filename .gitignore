@@ -12,6 +12,12 @@ images/*
 /flash_tui/target/
 **/target/
 
+# Go build artifacts & runtime data
+/camera_web/rodentcam-web
+/camera_web/bin/
+/camera_web/data/
+/camera_web/recordings/
+
 # OS & editor junk
 .DS_Store
 Thumbs.db

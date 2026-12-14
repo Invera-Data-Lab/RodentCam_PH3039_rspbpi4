@@ -1,0 +1,364 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"flag"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/camera"
+	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sysinfo"
+)
+
+//go:embed web/*
+var webFS embed.FS
+
+type appServer struct {
+	mu           sync.RWMutex
+	cameraOn     bool
+	settings     camera.Settings
+	settingsFile string
+	recordDir    string
+	mtx          *camera.MediaMTXClient
+}
+
+type statusResponse struct {
+	CameraEnabled bool               `json:"cameraEnabled"`
+	Settings      camera.Settings    `json:"settings"`
+	Stream        camera.PathRuntime `json:"stream"`
+	System        sysinfo.Metrics    `json:"system"`
+}
+
+type recordingItem struct {
+	Name      string `json:"name"`
+	SizeBytes int64  `json:"sizeBytes"`
+	ModTime   string `json:"modTime"`
+}
+
+func main() {
+	addr := flag.String("addr", ":80", "HTTP listen address (e.g. :80 or :8080)")
+	mtxAPI := flag.String("mediamtx-api", "http://127.0.0.1:9997", "MediaMTX v3 Control API URL")
+	mtxWebRTC := flag.String("mediamtx-webrtc", "http://127.0.0.1:8889", "MediaMTX WebRTC WHEP URL")
+	pathName := flag.String("path", "cam", "MediaMTX path name for the camera stream")
+	dataDir := flag.String("data-dir", "/var/lib/rodentcam", "Directory for persisted settings and recordings")
+	startOn := flag.Bool("start-on", true, "Enable camera stream automatically on server startup")
+	flag.Parse()
+
+	settingsFile := filepath.Join(*dataDir, "settings.json")
+	recordDir := filepath.Join(*dataDir, "recordings")
+	if err := os.MkdirAll(recordDir, 0o755); err != nil {
+		log.Printf("warning: could not create recordings dir %s: %v", recordDir, err)
+	}
+
+	cfg, err := camera.LoadSettings(settingsFile)
+	if err != nil {
+		log.Printf("warning: loading settings failed, using defaults: %v", err)
+		cfg = camera.DefaultSettings()
+	}
+
+	recordPattern := filepath.Join(recordDir, "%path_%Y-%m-%d_%H-%M-%S")
+	mtxClient := camera.NewMediaMTXClient(*mtxAPI, *mtxWebRTC, *pathName, recordPattern)
+
+	srv := &appServer{
+		cameraOn:     *startOn,
+		settings:     cfg,
+		settingsFile: settingsFile,
+		recordDir:    recordDir,
+		mtx:          mtxClient,
+	}
+
+	// Best-effort initial sync with MediaMTX (retries briefly in case MediaMTX is still booting)
+	go srv.initialSync()
+
+	mux := http.NewServeMux()
+	srv.registerRoutes(mux)
+
+	httpServer := &http.Server{
+		Addr:              *addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		log.Printf("RodentCam web UI listening on http://%s/camera (MediaMTX API: %s)", *addr, *mtxAPI)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(ctx)
+}
+
+func (s *appServer) initialSync() {
+	for i := 0; i < 10; i++ {
+		s.mu.RLock()
+		on := s.cameraOn
+		cfg := s.settings
+		s.mu.RUnlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err := s.mtx.ApplyConfig(ctx, on, cfg)
+		cancel()
+		if err == nil {
+			log.Printf("Synced initial camera config with MediaMTX (enabled=%v)", on)
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	log.Printf("warning: MediaMTX did not respond during startup sync; UI will retry on demand")
+}
+
+func (s *appServer) registerRoutes(mux *http.ServeMux) {
+	sub, err := fs.Sub(webFS, "web")
+	if err != nil {
+		log.Fatalf("embed web fs error: %v", err)
+	}
+	staticHandler := http.FileServer(http.FS(sub))
+
+	// Redirect root -> /camera
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/camera", http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	// Serve index.html at /camera and /camera/
+	mux.HandleFunc("/camera", s.serveIndex)
+	mux.HandleFunc("/camera/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/camera/" {
+			s.serveIndex(w, r)
+			return
+		}
+		http.StripPrefix("/camera/", staticHandler).ServeHTTP(w, r)
+	})
+
+	// API endpoints
+	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/camera/power", s.handlePower)
+	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("/api/settings/reset", s.handleResetSettings)
+	mux.HandleFunc("/api/whep", s.handleWHEP)
+	mux.HandleFunc("/api/whep/", s.handleWHEP)
+	mux.HandleFunc("/api/recordings", s.handleRecordingsList)
+	mux.HandleFunc("/api/recordings/", s.handleRecordingItem)
+}
+
+func (s *appServer) serveIndex(w http.ResponseWriter, r *http.Request) {
+	data, err := webFS.ReadFile("web/index.html")
+	if err != nil {
+		http.Error(w, "missing UI bundle", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(data)
+}
+
+func (s *appServer) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.mu.RLock()
+	on := s.cameraOn
+	cfg := s.settings
+	s.mu.RUnlock()
+
+	resp := statusResponse{
+		CameraEnabled: on,
+		Settings:      cfg,
+		Stream:        s.mtx.GetPathRuntime(r.Context()),
+		System:        sysinfo.Collect(s.recordDir),
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *appServer) handlePower(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+
+	s.mu.Lock()
+	cfg := s.settings
+	if !req.Enabled {
+		cfg.Record = false
+	}
+	if err := s.mtx.ApplyConfig(r.Context(), req.Enabled, cfg); err != nil {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.cameraOn = req.Enabled
+	s.settings = cfg
+	_ = camera.SaveSettings(s.settingsFile, cfg)
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cameraEnabled": req.Enabled,
+		"settings":      cfg,
+	})
+}
+
+func (s *appServer) handleSettings(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.mu.RLock()
+		cfg := s.settings
+		s.mu.RUnlock()
+		writeJSON(w, http.StatusOK, cfg)
+
+	case http.MethodPost, http.MethodPut:
+		var incoming camera.Settings
+		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON settings")
+			return
+		}
+		if err := incoming.Validate(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+
+		s.mu.Lock()
+		if err := s.mtx.ApplyConfig(r.Context(), s.cameraOn, incoming); err != nil {
+			s.mu.Unlock()
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		s.settings = incoming
+		if err := camera.SaveSettings(s.settingsFile, incoming); err != nil {
+			log.Printf("warning: failed saving settings: %v", err)
+		}
+		on := s.cameraOn
+		s.mu.Unlock()
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"cameraEnabled": on,
+			"settings":      incoming,
+		})
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *appServer) handleResetSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defaults := camera.DefaultSettings()
+	s.mu.Lock()
+	if err := s.mtx.ApplyConfig(r.Context(), s.cameraOn, defaults); err != nil {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.settings = defaults
+	_ = camera.SaveSettings(s.settingsFile, defaults)
+	on := s.cameraOn
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cameraEnabled": on,
+		"settings":      defaults,
+	})
+}
+
+func (s *appServer) handleWHEP(w http.ResponseWriter, r *http.Request) {
+	suffix := strings.TrimPrefix(r.URL.Path, "/api/whep")
+	s.mtx.ProxyWHEP(w, r, suffix)
+}
+
+func (s *appServer) handleRecordingsList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	entries, err := os.ReadDir(s.recordDir)
+	if err != nil {
+		writeJSON(w, http.StatusOK, []recordingItem{})
+		return
+	}
+	items := make([]recordingItem, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		items = append(items, recordingItem{
+			Name:      e.Name(),
+			SizeBytes: info.Size(),
+			ModTime:   info.ModTime().Format(time.RFC3339),
+		})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].ModTime > items[j].ModTime
+	})
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *appServer) handleRecordingItem(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/api/recordings/")
+	if name == "" || strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "..") {
+		http.Error(w, "invalid recording filename", http.StatusBadRequest)
+		return
+	}
+	fullPath := filepath.Join(s.recordDir, name)
+
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+name+"\"")
+		http.ServeFile(w, r, fullPath)
+	case http.MethodDelete:
+		if err := os.Remove(fullPath); err != nil {
+			if os.IsNotExist(err) {
+				writeJSONError(w, http.StatusNotFound, "recording not found")
+				return
+			}
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
