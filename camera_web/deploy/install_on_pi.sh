@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Installs MediaMTX (ARM64) and rodentcam-web as systemd services on Raspberry Pi 4.
+# Usage (on the Pi): sudo ./install_on_pi.sh [PI_USER]
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Please run with sudo: sudo $0"
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PI_USER="${1:-${SUDO_USER:-rodentcam}}"
+ARCH="$(uname -m)"
+
+case "${ARCH}" in
+  aarch64|arm64) MTX_ARCH="linux_arm64" ;;
+  armv7l)        MTX_ARCH="linux_armv7" ;;
+  *)
+    echo "Unsupported architecture: ${ARCH}"
+    exit 1
+    ;;
+esac
+
+echo "[1/4] Checking MediaMTX installation (${MTX_ARCH})..."
+if [[ ! -x /usr/local/bin/mediamtx ]]; then
+  echo "      Fetching latest MediaMTX release from GitHub..."
+  MTX_URL="$(curl -fsSL https://api.github.com/repos/bluenviron/mediamtx/releases/latest \
+    | grep -Eo "https://github\.com/bluenviron/mediamtx/releases/download/[^\"]*${MTX_ARCH}\.tar\.gz" \
+    | head -n 1)"
+  if [[ -z "${MTX_URL}" ]]; then
+    echo "ERROR: Could not determine latest MediaMTX download URL for ${MTX_ARCH}."
+    exit 1
+  fi
+  TMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "${TMP_DIR}"' EXIT
+  echo "      Downloading ${MTX_URL}..."
+  curl -fsSL "${MTX_URL}" -o "${TMP_DIR}/mediamtx.tar.gz"
+  tar -xzf "${TMP_DIR}/mediamtx.tar.gz" -C "${TMP_DIR}"
+  install -m 0755 "${TMP_DIR}/mediamtx" /usr/local/bin/mediamtx
+  echo "      Installed /usr/local/bin/mediamtx ($(du -h /usr/local/bin/mediamtx | awk '{print $1}'))"
+else
+  echo "      /usr/local/bin/mediamtx already installed."
+fi
+
+echo "[2/4] Installing configuration & data directories..."
+install -d -m 0755 /etc/mediamtx
+install -m 0644 "${SCRIPT_DIR}/mediamtx.yml" /etc/mediamtx/mediamtx.yml
+install -d -o "${PI_USER}" -g "${PI_USER}" -m 0755 /var/lib/rodentcam /var/lib/rodentcam/recordings
+
+if [[ -f "${SCRIPT_DIR}/rodentcam-web" ]]; then
+  echo "[3/4] Installing rodentcam-web binary..."
+  systemctl stop rodentcam-web.service 2>/dev/null || true
+  install -m 0755 "${SCRIPT_DIR}/rodentcam-web" /usr/local/bin/rodentcam-web
+else
+  echo "ERROR: rodentcam-web binary not found in ${SCRIPT_DIR}."
+  echo "Build it first or run deploy_to_pi.sh from your computer."
+  exit 1
+fi
+
+echo "[4/4] Installing and starting systemd services (User=${PI_USER})..."
+sed "s/User=rodentcam/User=${PI_USER}/g; s/Group=rodentcam/Group=${PI_USER}/g" \
+  "${SCRIPT_DIR}/mediamtx.service" > /etc/systemd/system/mediamtx.service
+sed "s/User=rodentcam/User=${PI_USER}/g; s/Group=rodentcam/Group=${PI_USER}/g" \
+  "${SCRIPT_DIR}/rodentcam-web.service" > /etc/systemd/system/rodentcam-web.service
+
+systemctl daemon-reload
+systemctl enable --now mediamtx.service
+systemctl enable --now rodentcam-web.service
+
+HOST="$(hostname)"
+IP="$(hostname -I | awk '{print $1}')"
+echo ""
+echo "================================================================"
+echo " RodentCam Web Console is LIVE!"
+echo "   URL : http://${HOST}.local/camera"
+echo "   IP  : http://${IP}/camera"
+echo "   RTSP: rtsp://${IP}:8554/cam"
+echo "================================================================"

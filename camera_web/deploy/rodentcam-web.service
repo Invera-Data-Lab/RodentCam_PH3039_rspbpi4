@@ -1,0 +1,17 @@
+[Unit]
+Description=RodentCam Web Console (Go + WebRTC Control UI)
+After=network-online.target mediamtx.service
+Wants=mediamtx.service
+
+[Service]
+Type=simple
+User=rodentcam
+Group=rodentcam
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ExecStart=/usr/local/bin/rodentcam-web -addr :80 -data-dir /var/lib/rodentcam
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

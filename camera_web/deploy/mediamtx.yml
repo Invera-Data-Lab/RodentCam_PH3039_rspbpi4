@@ -1,0 +1,41 @@
+# Minimal, low-footprint MediaMTX configuration for Raspberry Pi 4 + Camera Module 3
+logLevel: info
+logDestinations: [stdout]
+
+# Local-only v3 Control API (used by rodentcam-web to toggle camera & patch settings)
+api: yes
+apiAddress: 127.0.0.1:9997
+
+# Disable unused protocols to conserve RAM & attack surface
+rtmp: no
+hls: no
+srt: no
+metrics: no
+pprof: no
+
+# RTSP (optional local/LAN access for VLC, OpenCV, or rodent AI scripts)
+rtsp: yes
+rtspAddress: :8554
+
+# WebRTC (low-latency hardware H.264 stream to browser via rodentcam-web WHEP proxy)
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigin: '*'
+webrtcLocalUDPAddress: :8189
+
+paths:
+  cam:
+    source: rpiCamera
+    rpiCameraWidth: 1280
+    rpiCameraHeight: 720
+    rpiCameraFPS: 30
+    rpiCameraBitrate: 2500000
+    rpiCameraAfMode: continuous
+    rpiCameraAfRange: normal
+    rpiCameraAfSpeed: normal
+    rpiCameraHDR: false
+    record: no
+    recordFormat: fmp4
+    recordSegmentDuration: 5m
+    recordDeleteAfter: 0s
+    recordPath: /var/lib/rodentcam/recordings/%path_%Y-%m-%d_%H-%M-%S

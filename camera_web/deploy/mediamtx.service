@@ -1,0 +1,17 @@
+[Unit]
+Description=MediaMTX Raspberry Pi Camera Streaming Server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=rodentcam
+Group=rodentcam
+SupplementaryGroups=video render
+ExecStart=/usr/local/bin/mediamtx /etc/mediamtx/mediamtx.yml
+Restart=always
+RestartSec=3
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
