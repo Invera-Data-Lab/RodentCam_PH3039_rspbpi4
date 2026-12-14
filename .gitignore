@@ -1,0 +1,22 @@
+# OS images (keep the images/ directory tracked via .gitkeep)
+images/*
+!images/.gitkeep
+*.img
+*.img.xz
+*.img.gz
+*.img.zst
+*.tar.gz
+*.iso
+
+# Rust build artifacts
+/flash_tui/target/
+**/target/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
