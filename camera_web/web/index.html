@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RodentCam — Raspberry Pi 4 Camera Console</title>
+  <link rel="stylesheet" href="/camera/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="statusDot"></span>
+      <div>
+        <h1>RodentCam <span class="badge">Pi 4 • Cam v3</span></h1>
+        <p class="subtitle" id="hostLabel">Connecting to Raspberry Pi...</p>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <span class="metric" id="metricTemp">CPU: --°C</span>
+      <span class="metric" id="metricDisk">SD Free: --</span>
+      <span class="metric" id="metricViewers">Viewers: 0</span>
+    </div>
+
+    <div class="top-actions">
+      <button id="btnPower" class="btn btn-primary" title="Toggle camera sensor ON or OFF">Camera ON</button>
+      <button id="btnRecord" class="btn btn-outline" title="Toggle H.264 recording on SD card">● Record</button>
+      <button id="btnSnapshot" class="btn btn-outline" title="Download still frame from live stream">Snapshot</button>
+      <button id="btnFullscreen" class="btn btn-outline" title="Fullscreen video">Fullscreen</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-card">
+      <div class="video-wrap" id="videoWrap">
+        <video id="video" autoplay playsinline muted></video>
+        <div class="overlay" id="videoOverlay">
+          <div class="overlay-title" id="overlayTitle">Connecting WebRTC stream...</div>
+          <div class="overlay-sub" id="overlaySub">Low-latency hardware H.264 feed via MediaMTX</div>
+          <button id="btnReconnect" class="btn btn-primary hidden">Reconnect Stream</button>
+        </div>
+      </div>
+      <div class="stage-footer">
+        <span id="streamState">Stream: idle</span>
+        <span id="streamMeta">1280×720 @ 30 fps</span>
+      </div>
+    </section>
+
+    <aside class="controls-card">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="focus">Focus & Optics</button>
+        <button class="tab" data-tab="exposure">Exposure & Color</button>
+        <button class="tab" data-tab="stream">Stream</button>
+        <button class="tab" data-tab="recordings">Recordings</button>
+      </nav>
+
+      <form id="settingsForm">
+        <!-- Tab: Focus & Optics -->
+        <div class="tab-panel active" id="tab-focus">
+          <div class="field">
+            <label for="afMode">Autofocus Mode</label>
+            <select id="afMode" name="afMode">
+              <option value="continuous">Continuous (Auto Tracking)</option>
+              <option value="auto">Auto (Trigger Once)</option>
+              <option value="manual">Manual Lens Focus</option>
+            </select>
+          </div>
+
+          <div class="field" id="lensField">
+            <label for="lensPosition">
+              Manual Focus Distance
+              <span class="val" id="lensPositionVal">0.00 dpt (∞)</span>
+            </label>
+            <input type="range" id="lensPosition" name="lensPosition" min="0" max="10" step="0.1" value="0" />
+            <small class="hint">0 = infinity, 2.0 ≈ 50 cm, 5.0 ≈ 20 cm, 10.0 ≈ 10 cm</small>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="afRange">AF Range</label>
+              <select id="afRange" name="afRange">
+                <option value="normal">Normal</option>
+                <option value="macro">Macro (Close-up)</option>
+                <option value="full">Full</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="afSpeed">AF Speed</label>
+              <select id="afSpeed" name="afSpeed">
+                <option value="normal">Normal</option>
+                <option value="fast">Fast</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toggles">
+            <label class="toggle"><input type="checkbox" id="hdr" name="hdr" /> Camera Module 3 HDR</label>
+            <label class="toggle"><input type="checkbox" id="hFlip" name="hFlip" /> Horizontal Flip</label>
+            <label class="toggle"><input type="checkbox" id="vFlip" name="vFlip" /> Vertical Flip</label>
+          </div>
+        </div>
+
+        <!-- Tab: Exposure & Color -->
+        <div class="tab-panel" id="tab-exposure">
+          <div class="field-row">
+            <div class="field">
+              <label for="exposure">Exposure Mode</label>
+              <select id="exposure" name="exposure">
+                <option value="normal">Normal</option>
+                <option value="short">Short (Fast Motion)</option>
+                <option value="long">Long (Low Light)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="awb">White Balance (AWB)</label>
+              <select id="awb" name="awb">
+                <option value="auto">Auto</option>
+                <option value="daylight">Daylight</option>
+                <option value="cloudy">Cloudy</option>
+                <option value="indoor">Indoor</option>
+                <option value="fluorescent">Fluorescent</option>
+                <option value="tungsten">Tungsten</option>
+                <option value="incandescent">Incandescent</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="shutter">Shutter (µs, 0 = Auto)</label>
+              <input type="number" id="shutter" name="shutter" min="0" max="1000000" step="500" value="0" />
+            </div>
+            <div class="field">
+              <label for="gain">Gain / ISO (0 = Auto)</label>
+              <input type="number" id="gain" name="gain" min="0" max="16" step="0.5" value="0" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="brightness">Brightness <span class="val" id="brightnessVal">0.00</span></label>
+            <input type="range" id="brightness" name="brightness" min="-1" max="1" step="0.05" value="0" />
+          </div>
+
+          <div class="field">
+            <label for="contrast">Contrast <span class="val" id="contrastVal">1.00</span></label>
+            <input type="range" id="contrast" name="contrast" min="0" max="2" step="0.05" value="1" />
+          </div>
+
+          <div class="field">
+            <label for="saturation">Saturation <span class="val" id="saturationVal">1.00</span></label>
+            <input type="range" id="saturation" name="saturation" min="0" max="2" step="0.05" value="1" />
+          </div>
+
+          <div class="field">
+            <label for="sharpness">Sharpness <span class="val" id="sharpnessVal">1.00</span></label>
+            <input type="range" id="sharpness" name="sharpness" min="0" max="4" step="0.1" value="1" />
+          </div>
+        </div>
+
+        <!-- Tab: Stream & Quality -->
+        <div class="tab-panel" id="tab-stream">
+          <div class="field">
+            <label for="resolution">Resolution Preset</label>
+            <select id="resolution" name="resolution">
+              <option value="640x480">640 × 480 (Low Bandwidth)</option>
+              <option value="1280x720" selected>1280 × 720 (HD — Balanced)</option>
+              <option value="1536x864">1536 × 864 (Cam v3 Native Binning)</option>
+              <option value="1920x1080">1920 × 1080 (Full HD)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="fps">Frame Rate <span class="val" id="fpsVal">30 fps</span></label>
+            <input type="range" id="fps" name="fps" min="5" max="60" step="1" value="30" />
+          </div>
+
+          <div class="field">
+            <label for="bitrateMbps">H.264 Bitrate <span class="val" id="bitrateVal">2.5 Mbps</span></label>
+            <input type="range" id="bitrateMbps" name="bitrateMbps" min="0.5" max="10" step="0.5" value="2.5" />
+            <small class="hint">Lower bitrate saves Wi-Fi bandwidth and SD card recording space.</small>
+          </div>
+        </div>
+
+        <!-- Tab: Recordings -->
+        <div class="tab-panel" id="tab-recordings">
+          <div class="rec-header">
+            <span>Saved H.264 (.mp4) Clips</span>
+            <button type="button" id="btnRefreshRec" class="btn btn-sm btn-outline">Refresh</button>
+          </div>
+          <div id="recordingsList" class="rec-list">
+            <p class="hint">No recordings yet. Click "● Record" in the top bar to start capturing.</p>
+          </div>
+        </div>
+
+        <div class="form-actions" id="formActions">
+          <button type="submit" class="btn btn-primary" id="btnApply">Apply Settings</button>
+          <button type="button" class="btn btn-outline" id="btnReset">Reset Defaults</button>
+        </div>
+      </form>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/camera/app.js"></script>
+</body>
+</html>
