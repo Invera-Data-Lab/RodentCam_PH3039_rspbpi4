@@ -1,0 +1,25 @@
+[package]
+name = "flash_tui"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-platform Ratatui terminal UI for flashing and headlessly configuring Raspberry Pi OS images (Linux, macOS, Windows)"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
+dirs = "5"
+fatfs = "0.3"
+flate2 = "1"
+ratatui = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+sha-crypt = "0.5"
+xz2 = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
