@@ -106,11 +106,16 @@ Make sure your computer and the Pi are on the **same Wi-Fi network** (for exampl
 2. **If `.local` says "Could not resolve hostname", find the Pi's IP address:**
    - **Windows (PowerShell):**
      ```powershell
+     # If you know the hostname:
      ping -4 raspbpi4.local
-     # Or list devices on your Wi-Fi subnet and look for your Pi's IP:
+
+     # If you forgot the hostname, find the Pi's IP in arp -a, then reverse-lookup its hostname:
      arp -a
+     ping -a -n 1 192.168.1.21
+     # Or check using PowerShell DNS lookup:
+     [System.Net.Dns]::GetHostEntry("192.168.1.21").HostName
      ```
-     *(Tip: If you're using a phone hotspot, open **Hotspot → Connected Devices** on your phone to see the Pi's IP immediately, e.g. `192.168.1.21`.)*
+     *(Tip: If you're using a phone hotspot, open **Hotspot → Connected Devices** on your phone to see the Pi's hostname and IP immediately. You can also check `bootfs\user-data` on the microSD card in Notepad to see the exact `hostname:` you set.)*
    - **macOS (Terminal):**
      ```bash
      dns-sd -B _workstation._tcp local
@@ -154,7 +159,24 @@ Plug a standard RJ45 Ethernet cable directly between your computer and the Raspb
    arp -a | findstr 192.168.137
    ```
    Look for the dynamic IP other than `192.168.137.1` and `192.168.137.255` (for example **`192.168.137.50`**).
-6. Test SSH:
+6. **Find the Pi's hostname on Windows (over the RJ45 cable or Wi-Fi):**
+   ```powershell
+   # Reverse-lookup the hostname from the IP you found above:
+   ping -a -n 1 192.168.137.50
+   # Example output: "Pinging raspbpi4.mshome.net [192.168.137.50] ..."
+   ```
+   Or list **every connected device's IP + hostname** on the RJ45 cable automatically in PowerShell:
+   ```powershell
+   arp -a | Select-String "192\.168\.137\.\d+" | ForEach-Object {
+     $ip = ($_ -split "\s+")[1]
+     if ($ip -ne "192.168.137.1" -and $ip -ne "192.168.137.255") {
+       $name = try { [System.Net.Dns]::GetHostEntry($ip).HostName } catch { "(unknown)" }
+       "$ip  ->  $name"
+     }
+   }
+   ```
+   *(Windows Internet Sharing automatically registers the Pi as `<hostname>.mshome.net`, so both `192.168.137.50` and `raspbpi4.mshome.net` work!)*
+7. Test SSH:
    ```powershell
    ssh rodentcam@192.168.137.50
    ```
