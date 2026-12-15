@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RodentCam — Camera Console</title>
-  <link rel="stylesheet" href="/camera/styles.css" />
+  <title>RodentCam — Hardware Diagnosis Console</title>
+  <link rel="stylesheet" href="/diagnosis/styles.css" />
 </head>
 <body>
   <div class="page">
-    <!-- Minimal top header -->
+    <!-- Minimal top header with 3-module tab switcher -->
     <header class="header">
       <div class="header-left">
         <span class="status-dot" id="statusDot"></span>
@@ -16,393 +16,539 @@
         <span class="brand-sep">•</span>
         <span class="brand-sub" id="hostLabel">raspbpi4.local</span>
       </div>
+
+      <nav class="main-nav" role="tablist" aria-label="Hardware Modules">
+        <button type="button" class="nav-pill active" data-view="camera">
+          <span class="nav-dot" id="navDotCam"></span>
+          <span>Camera</span>
+        </button>
+        <button type="button" class="nav-pill" data-view="sensor">
+          <span class="nav-dot" id="navDotSensor"></span>
+          <span>Temp Sensor</span>
+        </button>
+        <button type="button" class="nav-pill" data-view="gsm">
+          <span class="nav-dot" id="navDotGsm"></span>
+          <span>GSM &amp; GPS</span>
+        </button>
+      </nav>
+
       <div class="header-right">
-        <span class="pill-metric pill-sensor hidden" id="metricEnv">--°C • --%</span>
+        <span class="pill-metric pill-accent hidden" id="metricEnv">--°C • --%</span>
         <span class="pill-metric" id="metricTemp">CPU --°C</span>
         <span class="pill-metric" id="metricDisk">SD --</span>
-        <span class="pill-metric" id="metricViewers">0 watching</span>
       </div>
     </header>
 
-    <main class="workspace">
-      <!-- Left column: Camera Shell + Live SHT45 Environment Card -->
-      <div class="left-col">
-      <section class="camera-shell">
-        <div class="camera-deck">
-          <!-- Left slim icon rail -->
-          <div class="rail rail-left">
-            <button type="button" id="btnPower" class="icon-btn active" title="Camera Power ON / OFF" aria-label="Camera Power">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 3v8" />
-                <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-              </svg>
-              <span class="icon-label" id="powerLabel">ON</span>
-            </button>
+    <!-- ================================================================== -->
+    <!-- VIEW 1: CAMERA MODULE 3                                            -->
+    <!-- ================================================================== -->
+    <main class="view active" id="view-camera">
+      <div class="workspace">
+        <!-- Minimal White Camera Body Shell -->
+        <section class="camera-shell">
+          <div class="camera-deck">
+            <!-- Left slim icon rail -->
+            <div class="rail rail-left">
+              <button type="button" id="btnPower" class="icon-btn active" title="Camera Power ON / OFF" aria-label="Camera Power">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3v8" />
+                  <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+                </svg>
+                <span class="icon-label" id="powerLabel">ON</span>
+              </button>
 
-            <button type="button" id="btnHdrQuick" class="icon-btn" title="Toggle Camera Module 3 HDR" aria-label="Toggle HDR">
-              <span class="mini-badge">HDR</span>
-            </button>
+              <button type="button" id="btnHdrQuick" class="icon-btn" title="Toggle Camera Module 3 HDR" aria-label="Toggle HDR">
+                <span class="mini-badge">HDR</span>
+              </button>
 
-            <button type="button" id="btnGrid" class="icon-btn" title="Toggle Rule-of-Thirds Grid" aria-label="Toggle Grid">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-                <path d="M8 3v18M16 3v18M3 8h18M3 16h18" />
-              </svg>
-            </button>
+              <button type="button" id="btnGrid" class="icon-btn" title="Toggle Rule-of-Thirds Grid" aria-label="Toggle Grid">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                  <path d="M8 3v18M16 3v18M3 8h18M3 16h18" />
+                </svg>
+              </button>
 
-            <button type="button" id="btnReticle" class="icon-btn active" title="Toggle Focus Brackets" aria-label="Toggle Focus Brackets">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
-                <path d="M12 9v6M9 12h6" />
-              </svg>
-            </button>
+              <button type="button" id="btnReticle" class="icon-btn active" title="Toggle Focus Brackets" aria-label="Toggle Focus Brackets">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+                  <path d="M12 9v6M9 12h6" />
+                </svg>
+              </button>
 
-            <button type="button" id="btnFullscreen" class="icon-btn" title="Fullscreen Viewfinder" aria-label="Fullscreen">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
-              </svg>
-            </button>
-          </div>
-
-          <!-- Center live WebRTC viewfinder -->
-          <div class="viewfinder" id="videoWrap">
-            <video id="video" autoplay playsinline muted></video>
-
-            <!-- Top-left HUD inside viewfinder -->
-            <div class="vf-hud-top">
-              <span class="vf-pill" id="vfRecBadge">
-                <span class="rec-dot" id="vfRecDot"></span>
-                <span id="vfRecText">LIVE</span>
-              </span>
-              <span class="vf-spec" id="vfSpec">720p / 30</span>
-              <span class="vf-spec hidden" id="vfHdrTag">HDR</span>
+              <button type="button" id="btnFullscreen" class="icon-btn" title="Fullscreen Viewfinder" aria-label="Fullscreen">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                </svg>
+              </button>
             </div>
 
-            <!-- Optional 3x3 Grid Overlay -->
-            <div class="vf-grid hidden" id="vfGrid" aria-hidden="true">
-              <span></span><span></span><span></span>
-              <span></span><span></span><span></span>
-              <span></span><span></span><span></span>
-            </div>
+            <!-- Center live WebRTC viewfinder -->
+            <div class="viewfinder" id="videoWrap">
+              <video id="video" autoplay playsinline muted></video>
 
-            <!-- Delicate AF Corner Brackets + Center Crosshair -->
-            <div class="vf-reticle" id="vfReticle" aria-hidden="true">
-              <div class="af-box">
-                <i class="c tl"></i><i class="c tr"></i>
-                <i class="c bl"></i><i class="c br"></i>
-                <span class="cross"></span>
+              <div class="vf-hud-top">
+                <span class="vf-pill" id="vfRecBadge">
+                  <span class="rec-dot" id="vfRecDot"></span>
+                  <span id="vfRecText">LIVE</span>
+                </span>
+                <span class="vf-spec" id="vfSpec">720p / 30</span>
+                <span class="vf-spec hidden" id="vfHdrTag">HDR</span>
               </div>
-              <div class="ev-scale" id="evScale">
-                <div class="ev-ticks"></div>
-                <div class="ev-needle" id="evNeedle"></div>
+
+              <div class="vf-grid hidden" id="vfGrid" aria-hidden="true">
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+              </div>
+
+              <div class="vf-reticle" id="vfReticle" aria-hidden="true">
+                <div class="af-box">
+                  <i class="c tl"></i><i class="c tr"></i>
+                  <i class="c bl"></i><i class="c br"></i>
+                  <span class="cross"></span>
+                </div>
+                <div class="ev-scale" id="evScale">
+                  <div class="ev-ticks"></div>
+                  <div class="ev-needle" id="evNeedle"></div>
+                </div>
+              </div>
+
+              <div class="shutter-flash" id="shutterFlash"></div>
+
+              <div class="vf-overlay" id="videoOverlay">
+                <div class="vf-overlay-title" id="overlayTitle">Connecting camera stream...</div>
+                <div class="vf-overlay-sub" id="overlaySub">Hardware H.264 WebRTC via MediaMTX</div>
+                <button type="button" id="btnReconnect" class="btn-soft hidden">Reconnect</button>
               </div>
             </div>
 
-            <!-- Shutter flash feedback -->
-            <div class="shutter-flash" id="shutterFlash"></div>
+            <!-- Right tactile shutter & mode rail -->
+            <div class="rail rail-right">
+              <div class="mode-switch" role="group" aria-label="Capture Mode">
+                <button type="button" id="modePhoto" class="mode-pill active" title="Snapshot Mode">PHOTO</button>
+                <button type="button" id="modeVideo" class="mode-pill" title="Record Video Mode">VIDEO</button>
+              </div>
 
-            <!-- Offline / Reconnecting overlay -->
-            <div class="vf-overlay" id="videoOverlay">
-              <div class="vf-overlay-title" id="overlayTitle">Connecting camera stream...</div>
-              <div class="vf-overlay-sub" id="overlaySub">Hardware H.264 WebRTC via MediaMTX</div>
-              <button type="button" id="btnReconnect" class="btn-soft hidden">Reconnect</button>
+              <button type="button" id="btnShutter" class="shutter-btn" title="Capture Snapshot" aria-label="Shutter / Record">
+                <span class="shutter-core" id="shutterCore"></span>
+              </button>
+
+              <button type="button" id="btnThumb" class="thumb-box" title="Last Snapshot / Open Clips">
+                <img id="thumbImg" class="hidden" alt="Last capture" />
+                <svg id="thumbPlaceholder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <circle cx="8.5" cy="10" r="1.5" />
+                  <path d="m21 15-5-5L5 19" />
+                </svg>
+              </button>
             </div>
           </div>
 
-          <!-- Right tactile shutter & mode rail -->
-          <div class="rail rail-right">
-            <div class="mode-switch" role="group" aria-label="Capture Mode">
-              <button type="button" id="modePhoto" class="mode-pill active" title="Snapshot Mode">PHOTO</button>
-              <button type="button" id="modeVideo" class="mode-pill" title="Record Video Mode">VIDEO</button>
-            </div>
+          <div class="camera-readout">
+            <span class="readout-mode" id="readoutAf">AF-C</span>
+            <span class="readout-item" id="readoutShutter">SHUTTER AUTO</span>
+            <span class="readout-item" id="readoutGain">GAIN AUTO</span>
+            <span class="readout-item" id="readoutBitrate">2.5 Mbps</span>
+            <span class="readout-item" id="metricViewers">0 viewers</span>
+            <span class="readout-box" id="readoutAwb">AWB</span>
+          </div>
+        </section>
 
-            <button type="button" id="btnShutter" class="shutter-btn" title="Capture Snapshot" aria-label="Shutter / Record">
-              <span class="shutter-core" id="shutterCore"></span>
-            </button>
-
-            <button type="button" id="btnThumb" class="thumb-box" title="Last Snapshot / Open Recordings">
-              <img id="thumbImg" class="hidden" alt="Last capture" />
-              <svg id="thumbPlaceholder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="5" width="18" height="14" rx="2" />
-                <circle cx="8.5" cy="10" r="1.5" />
-                <path d="m21 15-5-5L5 19" />
+        <!-- Minimal White Camera Settings Card -->
+        <aside class="panel-card">
+          <nav class="panel-tabs" role="tablist">
+            <button type="button" class="panel-tab active" data-tab="focus" title="Focus & Optics">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
               </svg>
+              <span>Optics</span>
             </button>
-          </div>
-        </div>
+            <button type="button" class="panel-tab" data-tab="exposure" title="Exposure & Color">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 8v8M8 12h8" />
+              </svg>
+              <span>Color</span>
+            </button>
+            <button type="button" class="panel-tab" data-tab="stream" title="Stream & Quality">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              <span>Stream</span>
+            </button>
+            <button type="button" class="panel-tab" data-tab="recordings" title="Saved Recordings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                <path d="m10 9 5 3-5 3V9z" />
+              </svg>
+              <span>Clips</span>
+            </button>
+          </nav>
 
-        <!-- Bottom optical telemetry strip (like Leica/minimal camera HUD) -->
-        <div class="camera-readout">
-          <span class="readout-mode" id="readoutAf">AF-C</span>
-          <span class="readout-item" id="readoutShutter">SHUTTER AUTO</span>
-          <span class="readout-item" id="readoutGain">GAIN AUTO</span>
-          <span class="readout-item" id="readoutBitrate">2.5 Mbps</span>
-          <span class="readout-box" id="readoutAwb">AWB</span>
-        </div>
-      </section>
-
-      <!-- Live SHT45 Environment Telemetry Card -->
-      <section class="sensor-card" id="sensorCard">
-        <div class="sensor-head">
-          <div class="sensor-title-wrap">
-            <span class="sensor-dot" id="sensorDot"></span>
-            <span class="sensor-title">ENVIRONMENT</span>
-            <span class="sensor-chip" id="sensorChip">SHT45 • 0x44</span>
-          </div>
-          <span class="sensor-state" id="sensorState">Scanning I2C...</span>
-        </div>
-
-        <div class="sensor-body">
-          <div class="sensor-stats">
-            <div class="stat-block">
-              <span class="stat-label">TEMPERATURE</span>
-              <span class="stat-value" id="shtTemp">--.-<small>°C</small></span>
+          <form id="settingsForm" class="panel-body">
+            <div class="tab-panel active" id="tab-focus">
+              <div class="setting-row">
+                <label for="afMode">AF Mode</label>
+                <select id="afMode" name="afMode" class="inline-select">
+                  <option value="continuous">AF-C Continuous</option>
+                  <option value="auto">AF-S Single</option>
+                  <option value="manual">MF Manual</option>
+                </select>
+              </div>
+              <div class="setting-slider" id="lensField">
+                <div class="slider-head">
+                  <label for="lensPosition">Focus Distance</label>
+                  <span class="slider-val" id="lensPositionVal">0.0 dpt (∞)</span>
+                </div>
+                <input type="range" id="lensPosition" name="lensPosition" min="0" max="10" step="0.1" value="0" />
+              </div>
+              <div class="setting-row">
+                <label for="afRange">AF Range</label>
+                <select id="afRange" name="afRange" class="inline-select">
+                  <option value="normal">Normal</option>
+                  <option value="macro">Macro</option>
+                  <option value="full">Full</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="afSpeed">AF Speed</label>
+                <select id="afSpeed" name="afSpeed" class="inline-select">
+                  <option value="normal">Normal</option>
+                  <option value="fast">Fast</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="hdr">Camera v3 HDR</label>
+                <label class="switch"><input type="checkbox" id="hdr" name="hdr" /><span class="track"></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="hFlip">Horizontal Flip</label>
+                <label class="switch"><input type="checkbox" id="hFlip" name="hFlip" /><span class="track"></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="vFlip">Vertical Flip</label>
+                <label class="switch"><input type="checkbox" id="vFlip" name="vFlip" /><span class="track"></span></label>
+              </div>
             </div>
-            <div class="stat-block">
-              <span class="stat-label">HUMIDITY</span>
-              <span class="stat-value stat-hum" id="shtHum">--.-<small>%</small></span>
+
+            <div class="tab-panel" id="tab-exposure">
+              <div class="setting-row">
+                <label for="exposure">Exposure</label>
+                <select id="exposure" name="exposure" class="inline-select">
+                  <option value="normal">Normal</option>
+                  <option value="short">Short (Motion)</option>
+                  <option value="long">Long (Low Light)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="awb">White Balance</label>
+                <select id="awb" name="awb" class="inline-select">
+                  <option value="auto">AWB Auto</option>
+                  <option value="daylight">Daylight</option>
+                  <option value="cloudy">Cloudy</option>
+                  <option value="indoor">Indoor</option>
+                  <option value="fluorescent">Fluorescent</option>
+                  <option value="tungsten">Tungsten</option>
+                  <option value="incandescent">Incandescent</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="shutter">Shutter (µs, 0=Auto)</label>
+                <input type="number" id="shutter" name="shutter" class="inline-num" min="0" max="1000000" step="500" value="0" />
+              </div>
+              <div class="setting-row">
+                <label for="gain">Gain (0=Auto)</label>
+                <input type="number" id="gain" name="gain" class="inline-num" min="0" max="16" step="0.5" value="0" />
+              </div>
+              <div class="setting-slider">
+                <div class="slider-head">
+                  <label for="brightness">Brightness (EV)</label>
+                  <span class="slider-val" id="brightnessVal">0.00</span>
+                </div>
+                <input type="range" id="brightness" name="brightness" min="-1" max="1" step="0.05" value="0" />
+              </div>
+              <div class="setting-slider">
+                <div class="slider-head">
+                  <label for="contrast">Contrast</label>
+                  <span class="slider-val" id="contrastVal">1.00</span>
+                </div>
+                <input type="range" id="contrast" name="contrast" min="0" max="2" step="0.05" value="1" />
+              </div>
+              <div class="setting-slider">
+                <div class="slider-head">
+                  <label for="saturation">Saturation</label>
+                  <span class="slider-val" id="saturationVal">1.00</span>
+                </div>
+                <input type="range" id="saturation" name="saturation" min="0" max="2" step="0.05" value="1" />
+              </div>
+              <div class="setting-slider">
+                <div class="slider-head">
+                  <label for="sharpness">Sharpness</label>
+                  <span class="slider-val" id="sharpnessVal">1.0</span>
+                </div>
+                <input type="range" id="sharpness" name="sharpness" min="0" max="4" step="0.1" value="1" />
+              </div>
             </div>
-            <div class="stat-block">
-              <span class="stat-label">DEW POINT</span>
-              <span class="stat-value stat-sub" id="shtDew">--.-<small>°C</small></span>
+
+            <div class="tab-panel" id="tab-stream">
+              <div class="setting-row">
+                <label for="resolution">Resolution</label>
+                <select id="resolution" name="resolution" class="inline-select">
+                  <option value="640x480">480p (640×480)</option>
+                  <option value="1280x720" selected>720p HD</option>
+                  <option value="1536x864">864p Native</option>
+                  <option value="1920x1080">1080p Full HD</option>
+                </select>
+              </div>
+              <div class="setting-slider">
+                <div class="slider-head">
+                  <label for="fps">Frame Rate</label>
+                  <span class="slider-val" id="fpsVal">30 fps</span>
+                </div>
+                <input type="range" id="fps" name="fps" min="5" max="60" step="1" value="30" />
+              </div>
+              <div class="setting-slider">
+                <div class="slider-head">
+                  <label for="bitrateMbps">H.264 Bitrate</label>
+                  <span class="slider-val" id="bitrateVal">2.5 Mbps</span>
+                </div>
+                <input type="range" id="bitrateMbps" name="bitrateMbps" min="0.5" max="10" step="0.5" value="2.5" />
+              </div>
+              <div class="setting-note">
+                Lower bitrate reduces Wi-Fi load and saves SD card space for long rodent recordings.
+              </div>
+            </div>
+
+            <div class="tab-panel" id="tab-recordings">
+              <div class="rec-toolbar">
+                <span>Saved H.264 Clips</span>
+                <button type="button" id="btnRefreshRec" class="text-btn">Refresh</button>
+              </div>
+              <div id="recordingsList" class="rec-list">
+                <p class="empty-note">No recordings yet. Switch to VIDEO mode and press the red shutter button to record.</p>
+              </div>
+            </div>
+
+            <div class="panel-actions" id="formActions">
+              <button type="button" class="btn-ghost" id="btnReset">Reset</button>
+              <button type="submit" class="btn-apply" id="btnApply">Apply</button>
+            </div>
+          </form>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ================================================================== -->
+    <!-- VIEW 2: TEMP & HUMIDITY SENSOR (ADAFRUIT SHT45)                    -->
+    <!-- ================================================================== -->
+    <main class="view" id="view-sensor">
+      <div class="diag-grid">
+        <section class="white-card">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="sensor-dot" id="sensorDot"></span>
+              <span class="card-title">ADAFRUIT SHT45 ENVIRONMENT SENSOR</span>
+              <span class="chip" id="sensorChip">I2C • 0x44</span>
+            </div>
+            <span class="card-sub" id="sensorState">Scanning /dev/i2c-1...</span>
+          </div>
+
+          <div class="kpi-row">
+            <div class="kpi-box">
+              <span class="kpi-label">TEMPERATURE</span>
+              <span class="kpi-value" id="shtTemp">--.--<small>°C</small></span>
+              <span class="kpi-sub" id="shtTempRange">Min -- • Max --</span>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">RELATIVE HUMIDITY</span>
+              <span class="kpi-value accent" id="shtHum">--.-<small>%</small></span>
+              <span class="kpi-sub" id="shtHumRange">Min -- • Max --</span>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">DEW POINT</span>
+              <span class="kpi-value muted-val" id="shtDew">--.-<small>°C</small></span>
+              <span class="kpi-sub" id="shtSamples">0 samples</span>
             </div>
           </div>
 
-          <div class="spark-wrap">
-            <svg id="sensorSpark" class="spark-svg" viewBox="0 0 360 72" preserveAspectRatio="none" aria-label="Live temperature and humidity trend">
-              <line x1="0" y1="18" x2="360" y2="18" class="spark-grid" />
-              <line x1="0" y1="36" x2="360" y2="36" class="spark-grid" />
-              <line x1="0" y1="54" x2="360" y2="54" class="spark-grid" />
+          <div class="chart-box">
+            <svg id="sensorSpark" class="spark-svg large" viewBox="0 0 640 170" preserveAspectRatio="none" aria-label="SHT45 live chart">
+              <line x1="0" y1="34" x2="640" y2="34" class="spark-grid" />
+              <line x1="0" y1="85" x2="640" y2="85" class="spark-grid" />
+              <line x1="0" y1="136" x2="640" y2="136" class="spark-grid" />
               <path id="sparkTempArea" class="spark-area-temp" d="" />
               <path id="sparkTempLine" class="spark-line-temp" d="" />
               <path id="sparkHumLine" class="spark-line-hum" d="" />
             </svg>
             <div class="spark-legend">
-              <span><i class="leg-dot temp"></i>Temp (°C)</span>
-              <span><i class="leg-dot hum"></i>Humidity (%)</span>
-              <span class="spark-range" id="sparkRange">Live • 2s</span>
+              <span><i class="leg-dot temp"></i>Temperature (°C)</span>
+              <span><i class="leg-dot hum"></i>Humidity (% RH)</span>
+              <span class="spark-range" id="sparkRange">Polling every 2 s</span>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+
+        <aside class="white-card">
+          <div class="card-head">
+            <span class="card-title">I2C HARDWARE INFO</span>
+          </div>
+          <div class="kv-list">
+            <div class="kv-row"><span>Sensor</span><strong>Sensirion SHT45</strong></div>
+            <div class="kv-row"><span>Bus Device</span><strong id="shtBus">/dev/i2c-1</strong></div>
+            <div class="kv-row"><span>I2C Address</span><strong id="shtAddr">0x44</strong></div>
+            <div class="kv-row"><span>Accuracy</span><strong>±0.1°C / ±1.0% RH</strong></div>
+            <div class="kv-row"><span>Wiring (Pi 4)</span><strong>Pin 1 (3V3), 3 (SDA), 5 (SCL), 9 (GND)</strong></div>
+            <div class="kv-row"><span>Status</span><strong id="shtHealth">—</strong></div>
+          </div>
+        </aside>
       </div>
+    </main>
 
-      <!-- Right: Minimal White Settings Panel -->
-      <aside class="panel-card">
-        <nav class="panel-tabs" role="tablist">
-          <button type="button" class="panel-tab active" data-tab="focus" title="Focus & Optics">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-              <circle cx="12" cy="13" r="4" />
-            </svg>
-            <span>Optics</span>
-          </button>
-          <button type="button" class="panel-tab" data-tab="exposure" title="Exposure & Color">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 8v8M8 12h8" />
-            </svg>
-            <span>Color</span>
-          </button>
-          <button type="button" class="panel-tab" data-tab="stream" title="Stream & Quality">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-            <span>Stream</span>
-          </button>
-          <button type="button" class="panel-tab" data-tab="recordings" title="Saved Recordings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="4" width="20" height="16" rx="2" />
-              <path d="m10 9 5 3-5 3V9z" />
-            </svg>
-            <span>Clips</span>
-          </button>
-        </nav>
-
-        <form id="settingsForm" class="panel-body">
-          <!-- Tab 1: Focus & Optics -->
-          <div class="tab-panel active" id="tab-focus">
-            <div class="setting-row">
-              <label for="afMode">AF Mode</label>
-              <select id="afMode" name="afMode" class="inline-select">
-                <option value="continuous">AF-C Continuous</option>
-                <option value="auto">AF-S Single</option>
-                <option value="manual">MF Manual</option>
-              </select>
-            </div>
-
-            <div class="setting-slider" id="lensField">
-              <div class="slider-head">
-                <label for="lensPosition">Focus Distance</label>
-                <span class="slider-val" id="lensPositionVal">0.0 dpt (∞)</span>
+    <!-- ================================================================== -->
+    <!-- VIEW 3: GSM & GPS MODULE (WAVESHARE SIM868)                        -->
+    <!-- ================================================================== -->
+    <main class="view" id="view-gsm">
+      <div class="gsm-layout">
+        <!-- Left column: GSM stats + GPS OpenStreetMap -->
+        <div class="gsm-main-col">
+          <!-- GSM Status Card -->
+          <section class="white-card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="sensor-dot" id="gsmDot"></span>
+                <span class="card-title">WAVESHARE SIM868 MODEM</span>
+                <span class="chip" id="gsmDevChip">/dev/ttyUSB0</span>
               </div>
-              <input type="range" id="lensPosition" name="lensPosition" min="0" max="10" step="0.1" value="0" />
+              <button type="button" id="btnGsmRefresh" class="btn-soft-sm">Refresh</button>
             </div>
 
-            <div class="setting-row">
-              <label for="afRange">AF Range</label>
-              <select id="afRange" name="afRange" class="inline-select">
-                <option value="normal">Normal</option>
-                <option value="macro">Macro</option>
-                <option value="full">Full</option>
-              </select>
+            <p class="banner-warn hidden" id="gsmErrorBanner"></p>
+
+            <div class="kpi-row">
+              <div class="kpi-box">
+                <span class="kpi-label">SIGNAL (CSQ)</span>
+                <span class="kpi-value" id="gsmCsq">--<small>/31</small></span>
+                <span class="kpi-sub" id="gsmDbm">Target ≥ 10</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">CARRIER</span>
+                <span class="kpi-value small-val" id="gsmOperator">—</span>
+                <span class="kpi-sub" id="gsmReg">Checking network...</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">MODULE SIM</span>
+                <span class="kpi-value small-val accent" id="gsmSimNum">+94768728494</span>
+                <span class="kpi-sub" id="gsmSimStatus">SIM —</span>
+              </div>
             </div>
 
-            <div class="setting-row">
-              <label for="afSpeed">AF Speed</label>
-              <select id="afSpeed" name="afSpeed" class="inline-select">
-                <option value="normal">Normal</option>
-                <option value="fast">Fast</option>
-              </select>
+            <div class="signal-bar-wrap">
+              <div class="signal-bar"><div class="signal-fill" id="gsmSignalFill" style="width: 0%"></div></div>
             </div>
 
-            <div class="setting-row">
-              <label for="hdr">Camera v3 HDR</label>
-              <label class="switch">
-                <input type="checkbox" id="hdr" name="hdr" />
-                <span class="track"></span>
-              </label>
+            <div class="kv-grid">
+              <div class="kv-row"><span>Model</span><strong id="gsmModel">—</strong></div>
+              <div class="kv-row"><span>IMEI</span><strong id="gsmImei">—</strong></div>
+              <div class="kv-row"><span>Updated</span><strong id="gsmUpdated">—</strong></div>
+            </div>
+          </section>
+
+          <!-- GPS + OpenStreetMap Card -->
+          <section class="white-card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="sensor-dot" id="gpsDot"></span>
+                <span class="card-title">GNSS / GPS LOCATION</span>
+                <span class="chip" id="gpsFixChip">SEARCHING</span>
+              </div>
+              <div class="gps-actions">
+                <button type="button" id="btnCopyCoords" class="text-btn hidden">Copy WGS-84</button>
+                <a id="osmExternalLink" class="text-btn hidden" target="_blank" rel="noopener">Open in OSM ↗</a>
+              </div>
             </div>
 
-            <div class="setting-row">
-              <label for="hFlip">Horizontal Flip</label>
-              <label class="switch">
-                <input type="checkbox" id="hFlip" name="hFlip" />
-                <span class="track"></span>
-              </label>
+            <div class="map-wrap" id="mapWrap">
+              <iframe
+                id="osmFrame"
+                class="osm-frame hidden"
+                title="OpenStreetMap GPS Location"
+                loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade"
+              ></iframe>
+              <div class="map-placeholder" id="mapPlaceholder">
+                <div class="map-ph-title" id="mapPhTitle">Waiting for GPS satellite fix...</div>
+                <div class="map-ph-sub" id="mapPhSub">Place the GPS ceramic antenna facing upward near a window or outdoors.</div>
+              </div>
             </div>
 
-            <div class="setting-row">
-              <label for="vFlip">Vertical Flip</label>
-              <label class="switch">
-                <input type="checkbox" id="vFlip" name="vFlip" />
-                <span class="track"></span>
-              </label>
+            <div class="kv-grid gps-grid">
+              <div class="kv-row"><span>Latitude</span><strong id="gpsLat">—</strong></div>
+              <div class="kv-row"><span>Longitude</span><strong id="gpsLon">—</strong></div>
+              <div class="kv-row"><span>Altitude</span><strong id="gpsAlt">—</strong></div>
+              <div class="kv-row"><span>Satellites</span><strong id="gpsSats">0 used / 0 in view</strong></div>
+              <div class="kv-row"><span>HDOP</span><strong id="gpsHdop">—</strong></div>
+              <div class="kv-row"><span>GPS UTC Time</span><strong id="gpsUtc">—</strong></div>
             </div>
+          </section>
+        </div>
+
+        <!-- Right column: SMS Verification Tester (20-word cap) -->
+        <aside class="white-card sms-card">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="card-title">SMS DIAGNOSTIC TEST</span>
+            </div>
+            <span class="chip">MAX 20 WORDS</span>
           </div>
 
-          <!-- Tab 2: Exposure & Color -->
-          <div class="tab-panel" id="tab-exposure">
-            <div class="setting-row">
-              <label for="exposure">Exposure</label>
-              <select id="exposure" name="exposure" class="inline-select">
-                <option value="normal">Normal</option>
-                <option value="short">Short (Motion)</option>
-                <option value="long">Long (Low Light)</option>
-              </select>
+          <p class="sms-hint">
+            Send a short test SMS from module SIM <strong id="smsFromNum">+94768728494</strong> to verify 2G registration and SMS delivery.
+          </p>
+
+          <form id="smsForm" class="sms-form">
+            <div class="sms-field">
+              <label for="smsTo">Recipient Phone Number</label>
+              <input
+                type="tel"
+                id="smsTo"
+                name="to"
+                placeholder="+94771234567"
+                autocomplete="tel"
+                required
+              />
             </div>
 
-            <div class="setting-row">
-              <label for="awb">White Balance</label>
-              <select id="awb" name="awb" class="inline-select">
-                <option value="auto">AWB Auto</option>
-                <option value="daylight">Daylight</option>
-                <option value="cloudy">Cloudy</option>
-                <option value="indoor">Indoor</option>
-                <option value="fluorescent">Fluorescent</option>
-                <option value="tungsten">Tungsten</option>
-                <option value="incandescent">Incandescent</option>
-              </select>
-            </div>
-
-            <div class="setting-row">
-              <label for="shutter">Shutter (µs, 0=Auto)</label>
-              <input type="number" id="shutter" name="shutter" class="inline-num" min="0" max="1000000" step="500" value="0" />
-            </div>
-
-            <div class="setting-row">
-              <label for="gain">Gain (0=Auto)</label>
-              <input type="number" id="gain" name="gain" class="inline-num" min="0" max="16" step="0.5" value="0" />
-            </div>
-
-            <div class="setting-slider">
-              <div class="slider-head">
-                <label for="brightness">Brightness (EV)</label>
-                <span class="slider-val" id="brightnessVal">0.00</span>
+            <div class="sms-field">
+              <div class="sms-label-row">
+                <label for="smsMessage">Message</label>
+                <span class="word-counter" id="smsWordCounter">0 / 20 words</span>
               </div>
-              <input type="range" id="brightness" name="brightness" min="-1" max="1" step="0.05" value="0" />
+              <textarea
+                id="smsMessage"
+                name="message"
+                rows="4"
+                placeholder="RodentCam Pi 4 SIM868 SMS check OK."
+                required
+              ></textarea>
             </div>
 
-            <div class="setting-slider">
-              <div class="slider-head">
-                <label for="contrast">Contrast</label>
-                <span class="slider-val" id="contrastVal">1.00</span>
-              </div>
-              <input type="range" id="contrast" name="contrast" min="0" max="2" step="0.05" value="1" />
+            <div class="sms-actions">
+              <button type="button" id="btnSmsSample" class="btn-ghost">Fill Sample</button>
+              <button type="submit" id="btnSmsSend" class="btn-apply">Send Test SMS</button>
             </div>
+          </form>
 
-            <div class="setting-slider">
-              <div class="slider-head">
-                <label for="saturation">Saturation</label>
-                <span class="slider-val" id="saturationVal">1.00</span>
-              </div>
-              <input type="range" id="saturation" name="saturation" min="0" max="2" step="0.05" value="1" />
-            </div>
-
-            <div class="setting-slider">
-              <div class="slider-head">
-                <label for="sharpness">Sharpness</label>
-                <span class="slider-val" id="sharpnessVal">1.0</span>
-              </div>
-              <input type="range" id="sharpness" name="sharpness" min="0" max="4" step="0.1" value="1" />
-            </div>
+          <div class="sms-log-head">Recent Sent SMS</div>
+          <div id="smsHistory" class="sms-history">
+            <p class="empty-note">No test SMS sent during this session.</p>
           </div>
-
-          <!-- Tab 3: Stream & Quality -->
-          <div class="tab-panel" id="tab-stream">
-            <div class="setting-row">
-              <label for="resolution">Resolution</label>
-              <select id="resolution" name="resolution" class="inline-select">
-                <option value="640x480">480p (640×480)</option>
-                <option value="1280x720" selected>720p HD</option>
-                <option value="1536x864">864p Native</option>
-                <option value="1920x1080">1080p Full HD</option>
-              </select>
-            </div>
-
-            <div class="setting-slider">
-              <div class="slider-head">
-                <label for="fps">Frame Rate</label>
-                <span class="slider-val" id="fpsVal">30 fps</span>
-              </div>
-              <input type="range" id="fps" name="fps" min="5" max="60" step="1" value="30" />
-            </div>
-
-            <div class="setting-slider">
-              <div class="slider-head">
-                <label for="bitrateMbps">H.264 Bitrate</label>
-                <span class="slider-val" id="bitrateVal">2.5 Mbps</span>
-              </div>
-              <input type="range" id="bitrateMbps" name="bitrateMbps" min="0.5" max="10" step="0.5" value="2.5" />
-            </div>
-
-            <div class="setting-note">
-              Lower bitrate reduces Wi-Fi load and saves SD card space for long rodent recordings.
-            </div>
-          </div>
-
-          <!-- Tab 4: Recordings -->
-          <div class="tab-panel" id="tab-recordings">
-            <div class="rec-toolbar">
-              <span>Saved H.264 Clips</span>
-              <button type="button" id="btnRefreshRec" class="text-btn">Refresh</button>
-            </div>
-            <div id="recordingsList" class="rec-list">
-              <p class="empty-note">No recordings yet. Switch to VIDEO mode and press the red shutter button to record.</p>
-            </div>
-          </div>
-
-          <!-- Minimal footer actions -->
-          <div class="panel-actions" id="formActions">
-            <button type="button" class="btn-ghost" id="btnReset">Reset</button>
-            <button type="submit" class="btn-apply" id="btnApply">Apply</button>
-          </div>
-        </form>
-      </aside>
+        </aside>
+      </div>
     </main>
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/camera/app.js"></script>
+  <script src="/diagnosis/app.js"></script>
 </body>
 </html>
