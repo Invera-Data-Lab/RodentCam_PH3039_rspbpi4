@@ -1,139 +1,275 @@
 # RodentCam_PH3039_rspbpi4
 
-Headless Raspberry Pi 4 provisioning, OS flashing, and setup tooling for the **RodentCam (PH 3039)** project by **Invera Data Lab**.
+Headless Raspberry Pi 4 setup, microSD flashing tool, and lightweight browser hardware diagnosis console for the **RodentCam (PH 3039 / SENTINEL-RAT)** project by **Invera Data Lab**.
+
+Everything works **headlessly** (no micro-HDMI cable or external monitor required) from **Windows, macOS, or Linux**.
+
+---
 
 ## Repository Structure
 
 ```text
 .
-├── images/          # Place Raspberry Pi OS images (.img, .img.xz, .img.gz) here (gitignored, kept via .gitkeep)
-├── flash_tui/       # Cross-platform Rust + Ratatui terminal UI flasher (Linux, macOS, Windows)
-├── camera_web/      # Lightweight Go + MediaMTX Hardware Diagnosis Console (http://<host>.local/diagnosis)
+├── images/          # Put your Raspberry Pi OS Lite image (.img / .img.xz) here (gitignored)
+├── flash_tui/       # Cross-platform Rust TUI to flash & pre-configure Wi-Fi + SSH on microSD
+├── camera_web/      # Lightweight Go + MediaMTX Diagnosis Console (http://<pi-ip>/diagnosis)
+│   └── deploy/      # One-command deploy scripts for Windows (.ps1) and Linux/macOS (.sh)
 ├── LICENSE          # MIT License
 └── README.md
 ```
 
 ---
 
-## `flash_tui` — Cross-Platform Raspberry Pi OS Flasher (Linux, macOS, Windows)
+## Quick Overview (4 Steps)
 
-`flash_tui` is a single-binary Rust + [Ratatui](https://ratatui.rs/) terminal application designed to flash and headlessly configure **Raspberry Pi OS Lite (Trixie / Bookworm)** without needing a micro-HDMI cable or external monitor.
+1. **Wire the hardware** (Camera Module 3 + Adafruit SHT45 + Waveshare SIM868)
+2. **Flash the microSD card** using `flash_tui` (sets up Wi-Fi, Ethernet, user, and SSH automatically)
+3. **Find the Raspberry Pi's IP address** (via Wi-Fi or direct RJ45 Ethernet cable)
+4. **Deploy the Diagnosis Web Console** and open `http://<PI_IP>/diagnosis` in your browser
 
-### Features
-- **Automatic `images/` discovery & selection**: Automatically locates `images/` and lets you pick when multiple files exist.
-- **Raspberry Pi OS compatibility verification**: Before proceeding, inspects each image's compression format and MBR partition table (FAT32 `bootfs` + Linux `rootfs`) and blocks incompatible files (such as `.tar.gz` rootfs archives or corrupted images).
-- **Safe removable drive detection**: Detects USB / microSD card readers on **Linux**, **macOS**, and **Windows** while excluding internal system drives.
-- **Headless user & SSH setup**: Configure username, password (hashed in pure Rust with SHA-512 `$6$`), hostname (`.local` via Avahi mDNS), Wi-Fi country code, timezone, and optional local SSH public key (`~/.ssh/id_ed25519.pub`).
-- **Multi-Wi-Fi + Ethernet fallback**: Add as many Wi-Fi SSIDs and passwords as needed (or press `i` to import saved Wi-Fi networks on Linux/Windows), with `eth0` DHCP always enabled for direct RJ45 fallback.
-- **Direct 1 MiB streaming I/O & pure-Rust FAT32 injection**: Streams `.img`, `.img.xz`, or `.img.gz` in 1 MiB aligned unbuffered blocks (preventing cheap USB SD card reader disconnects) and writes `ssh`, `cmdline.txt`, `network-config`, and `user-data` directly into the FAT32 `bootfs` partition via `fatfs` — no external `dd`, `xz`, `openssl`, or OS mount race conditions required.
+---
 
-### Prerequisites
-- [Rust toolchain](https://rustup.rs/) (`cargo` and `rustc`)
-- Place a Raspberry Pi OS Lite image (e.g., `2026-12-11-raspios-trixie-arm64-lite.img.xz`) inside `images/`
+## Step 1 — Hardware Connections (Power OFF the Pi First!)
 
-### Build & Run
+Always run `sudo poweroff` and unplug USB-C power before plugging/unplugging ribbon cables or GPIO wires.
 
-#### 1. Build
+### 1.1 Raspberry Pi Camera Module 3 (NoIR / Standard)
+- Plug the ribbon cable into the **CAMERA** slot (between HDMI and the 3.5 mm audio jack — **not** the DISPLAY slot).
+- Silver contacts face the **HDMI ports**; blue backing faces the **Ethernet/USB ports**.
+
+### 1.2 Adafruit SHT45 Temperature & Humidity Sensor (4 Wires to Pi GPIO)
+
+| SHT45 Pin | Qwiic Cable Color | Raspberry Pi 4 Physical Pin | Signal |
+|---|---|---|---|
+| **`VIN`** | Red | **Pin 1** (`3.3V`) | Power *(leave `3Vo` empty)* |
+| **`GND`** | Black | **Pin 6** or **Pin 9** (`GND`) | Ground |
+| **`SDA`** | Blue | **Pin 3** (`GPIO 2 / SDA1`) | I2C Data |
+| **`SCL`** | Yellow | **Pin 5** (`GPIO 3 / SCL1`) | I2C Clock |
+
+### 1.3 Waveshare SIM868 GSM/GPRS/GNSS HAT (USB Mode — Do NOT Stack on GPIO!)
+> **Important:** Use only the **SIM868 HAT** (with micro-USB port + GSM & GPS antennas). Do **not** use spare R800C modules, and do **not** stack the SIM868 on top of the 40-pin header (those pins are needed for the SHT45 and thermal camera).
+
+1. Put **both yellow jumper caps** in **Position `A`** (top two rows: `USB ↔ SIM868`).
+2. Insert an active **2G-capable SIM card** (Standard/Mini-SIM frame, **SIM PIN disabled** beforehand in a phone).
+3. Screw on both the **GSM antenna** and **GPS antenna** (ceramic square facing upward).
+4. Plug the short micro-USB **data** cable from the HAT's `USB TO UART` port into a **blue USB 3.0 port** on the Pi 4 (the black USB 2.0 ports do not work reliably with this board).
+5. Place the HAT beside the Pi. After powering the Pi on, if the HAT's `NET` LED is not blinking, press and hold the HAT's **`PWRKEY`** button for ~2 seconds.
+
+---
+
+## Step 2 — Flash the microSD Card (`flash_tui`)
+
+### Prerequisites on Your Computer
+- Install [Rust](https://rustup.rs/) (`cargo` and `rustc`)
+- Download **Raspberry Pi OS Lite (64-bit, Trixie or Bookworm)** `.img.xz` and place it inside the `images/` folder.
+
+### Build & Run `flash_tui`
+
+#### Windows (Open **PowerShell as Administrator**)
+```powershell
+cd flash_tui
+cargo build --release
+.\target\release\flash_tui.exe
+```
+
+#### macOS / Linux
 ```bash
 cd flash_tui
 cargo build --release
+sudo ./target/release/flash_tui
 ```
 
-#### 2. Check images (optional non-interactive test)
-```bash
-./target/release/flash_tui --check-images
-```
+### Inside the TUI Wizard
+1. **Image**: Select the `[COMPATIBLE]` Raspberry Pi OS Lite image (`↑`/`↓`, then `Enter`). Incompatible archives (like `.tar.gz`) are automatically blocked.
+2. **Drive**: Select your removable microSD card reader (`r` to refresh, `Enter`). Internal system drives are hidden for safety.
+3. **Account**: Set your SSH **username** (e.g. `rodentcam`), **password**, **hostname** (e.g. `raspbpi4`), Wi-Fi country (`LK`), and timezone (`Asia/Colombo`).
+4. **Wi-Fi**: Press **`a`** to add Wi-Fi networks (SSID + password), or press **`i`** to auto-import saved Wi-Fi networks (Linux & Windows). **Ethernet (`eth0` DHCP) is always enabled automatically.**
+5. **Confirm**: Type **`YES`** and press `Enter`. Wait until the progress bar prints **`DONE!`** before unplugging the card.
 
-#### 3. Launch the interactive TUI (elevated privileges required to write raw SD cards)
-
-- **Linux:**
-  ```bash
-  sudo ./flash_tui/target/release/flash_tui
-  ```
-- **macOS:**
-  ```bash
-  sudo ./flash_tui/target/release/flash_tui
-  ```
-- **Windows (PowerShell as Administrator):**
-  ```powershell
-  .\flash_tui\target\release\flash_tui.exe
-  ```
-
-You can also pass a custom images directory at any time:
-```bash
-flash_tui --images-dir /path/to/images
-```
-
-### TUI Workflow & Keybindings
-1. **Step 1 — Image**: `↑`/`↓` select image, `r` rescan `images/`, `Enter` verify compatibility & continue.
-2. **Step 2 — Drive**: `↑`/`↓` select target removable microSD/USB drive, `r` refresh, `Enter` continue.
-3. **Step 3 — Account & Host**: `Tab`/`↑`/`↓` move between fields (username, password, confirm, hostname, Wi-Fi country, timezone, SSH key), `Space` toggle SSH key, `F2` show/hide password, `Enter` continue.
-4. **Step 4 — Wi-Fi & Network**: `a` add Wi-Fi, `e` edit, `d` delete, `i` import saved Wi-Fi (Linux/Windows), `F2` show/hide passwords, `Enter` continue.
-5. **Step 5 — Review & Confirm**: Verify all settings, type `YES`, and press `Enter` to start flashing.
-6. **Step 6 — Flash**: Live progress bar, throughput (MiB/s), and configuration log. Wait until `DONE!` before unplugging the card.
+Insert the microSD card into the Pi 4, power it on, and wait **60–90 seconds** on the very first boot.
 
 ---
 
-## Connecting to the Raspberry Pi 4 (Headless SSH)
+## Step 3 — Connect to the Pi & Find Its IP Address
 
-1. Insert the flashed microSD card into the Raspberry Pi 4 and power it on.
-2. Wait **60–90 seconds** on first boot (partition resize + `cloud-init` + Wi-Fi association).
-3. SSH in from your computer:
+You can connect either over **Wi-Fi** or with a **direct RJ45 Ethernet cable** between your computer and the Pi. The only difference is the **IP address** you use.
+
+### Option A — Over Wi-Fi (Recommended for Daily Use)
+Make sure your computer and the Pi are on the **same Wi-Fi network** (for example, your home Wi-Fi or your phone's hotspot).
+
+1. **Try the hostname first** (works automatically on most networks):
    ```bash
-   ssh <username>@<hostname>.local
+   ssh rodentcam@raspbpi4.local
+   ```
+   *(Replace `rodentcam` and `raspbpi4` with the username/hostname you picked in Step 2.)*
+
+2. **If `.local` says "Could not resolve hostname", find the Pi's IP address:**
+   - **Windows (PowerShell):**
+     ```powershell
+     ping -4 raspbpi4.local
+     # Or list devices on your Wi-Fi subnet and look for your Pi's IP:
+     arp -a
+     ```
+     *(Tip: If you're using a phone hotspot, open **Hotspot → Connected Devices** on your phone to see the Pi's IP immediately, e.g. `192.168.1.21`.)*
+   - **macOS (Terminal):**
+     ```bash
+     dns-sd -B _workstation._tcp local
+     ping -c 1 raspbpi4.local
+     ```
+   - **Linux (Terminal):**
+     ```bash
+     avahi-resolve -4 -n raspbpi4.local
+     # Or browse all mDNS devices if you forgot the hostname:
+     avahi-browse -rt _workstation._tcp
+     ```
+3. Connect with the IP you found (e.g. `192.168.1.21`):
+   ```bash
+   ssh rodentcam@192.168.1.21
    ```
 
-### RJ45 Direct Ethernet Fallback (if Wi-Fi is unavailable or uses AP isolation)
-The Pi's `eth0` is preconfigured for DHCP. Connect an RJ45 cable directly between your computer and the Pi 4, then share your computer's internet over Ethernet:
-
-- **Linux (NetworkManager):**
-  ```bash
-  # Create once (manual profile so it never interferes with campus/office LANs):
-  nmcli connection add type ethernet ifname enp3s0 con-name "Pi-Ethernet-Share" ipv4.method shared ipv6.method ignore connection.autoconnect no
-
-  # Activate when plugged directly into the Pi:
-  nmcli connection up Pi-Ethernet-Share
-
-  # Find Pi IP or connect via mDNS:
-  ssh <username>@<hostname>.local
-  ip neigh show dev enp3s0
-
-  # Stop sharing when finished:
-  nmcli connection down Pi-Ethernet-Share
-  ```
-- **macOS:** System Settings → General → Sharing → **Internet Sharing** (Share from Wi-Fi to Ethernet/USB-Ethernet).
-- **Windows:** Control Panel → Network Connections → Wi-Fi Properties → Sharing → **Allow other network users to connect** (select Ethernet).
+#### How to switch or add a new Wi-Fi network later (on the Pi)
+Once connected via SSH (over Wi-Fi or RJ45 cable), run:
+```bash
+sudo nmcli device wifi list
+sudo nmcli device wifi connect "NEW_WIFI_NAME" password "NEW_WIFI_PASSWORD"
+```
+Check the Pi's new Wi-Fi IP anytime with:
+```bash
+hostname -I
+```
 
 ---
 
-## `camera_web` — Lightweight Hardware Diagnosis Console (`Go` + `MediaMTX`)
+### Option B — Direct RJ45 Ethernet Cable (When Campus/Office Wi-Fi Is Slow or Blocks SSH)
 
-`camera_web` provides a minimal white 3-tab browser dashboard at **`http://<hostname>.local/diagnosis`** (e.g., `http://raspbpi4.local/diagnosis` or `http://10.42.0.70/diagnosis`) using **MediaMTX** (~28 MB) + a single static **Go** binary (~6.3 MB with embedded HTML/CSS/JS) — total footprint **under ~35 MB** on the Pi 4.
+Plug a standard RJ45 Ethernet cable directly between your computer and the Raspberry Pi 4, then turn on **Internet Sharing** on your computer so it gives the Pi an IP address automatically:
 
-### Capabilities
-- **Tab 1 — Camera Module 3 (IMX708)**: Hardware H.264 WebRTC streaming (~200 ms latency), Camera ON/OFF, live autofocus/manual lens focus, HDR, exposure/shutter/gain/AWB, resolution/FPS/bitrate, H.264 `.mp4` recording, and instant JPEG snapshots.
-- **Tab 2 — Temp Sensor (Adafruit SHT45)**: Pure-Go `/dev/i2c-1` (`0x44`) driver with Sensirion CRC-8 validation, live Temperature (°C), Relative Humidity (%), Dew Point (°C), min/max stats, and a 2-second updating SVG trend chart (`/api/sensor`).
-- **Tab 3 — GSM & GPS (Waveshare SIM868)**: Pure-Go `/dev/ttyUSB0` AT driver displaying live 2G signal strength (CSQ / dBm), carrier, network registration, IMEI, module SIM (`+94768728494`), live GNSS coordinates embedded on **OpenStreetMap**, and a 20-word-capped **SMS diagnostic tester** (`/api/gsm`, `/api/gsm/sms`).
+#### On Windows (10 / 11)
+1. Press `Win + R`, type **`ncpa.cpl`**, and press Enter.
+2. Right-click your **Wi-Fi** adapter → **Properties** → **Sharing** tab.
+3. Check **"Allow other network users to connect through this computer's Internet connection"**.
+4. Under *Home networking connection*, select **Ethernet** → click **OK**.
+5. Wait ~15 seconds, then open **PowerShell** and find the Pi's IP (Windows ICS always uses **`192.168.137.x`**):
+   ```powershell
+   arp -a | findstr 192.168.137
+   ```
+   Look for the dynamic IP other than `192.168.137.1` and `192.168.137.255` (for example **`192.168.137.50`**).
+6. Test SSH:
+   ```powershell
+   ssh rodentcam@192.168.137.50
+   ```
+   *(When finished using the cable later, uncheck the Sharing box in step 3 if you want to plug into normal office Ethernet.)*
 
-### One-Command Deploy from Your Laptop to the Raspberry Pi 4
+#### On macOS
+1. Open **System Settings → General → Sharing → Internet Sharing**.
+2. Set **Share your connection from:** `Wi-Fi` → **To computers using:** `Ethernet` / `USB LAN`, and toggle **Internet Sharing ON**.
+3. Wait ~15 seconds, then run in Terminal (macOS ICS uses **`192.168.2.x`**):
+   ```bash
+   arp -a | grep 192.168.2.
+   ```
+4. SSH to the Pi's IP (e.g. `ssh rodentcam@192.168.2.2`).
+
+#### On Linux (NetworkManager)
+1. Create the manual sharing profile once (safe on campus LANs because `autoconnect` is `no`):
+   ```bash
+   nmcli connection add type ethernet ifname enp3s0 con-name "Pi-Ethernet-Share" \
+     ipv4.method shared ipv6.method ignore connection.autoconnect no
+   ```
+   *(Check your Ethernet interface name with `nmcli device status` if it isn't `enp3s0`.)*
+2. Turn sharing **ON** whenever the RJ45 cable is plugged into the Pi:
+   ```bash
+   nmcli connection up Pi-Ethernet-Share
+   ```
+3. Wait ~10 seconds and find the Pi's IP (Linux shared mode uses **`10.42.0.x`**, e.g. `10.42.0.70`):
+   ```bash
+   ip neigh show dev enp3s0
+   ```
+4. SSH to that IP:
+   ```bash
+   ssh rodentcam@10.42.0.70
+   ```
+5. Turn sharing **OFF** when done:
+   ```bash
+   nmcli connection down Pi-Ethernet-Share
+   ```
+
+> **Switching between Wi-Fi and RJ45 Cable:** Nothing needs to be reconfigured on the Pi! Only the **IP address** changes:
+> - **Wi-Fi IP** (e.g. `192.168.1.21`) → open `http://192.168.1.21/diagnosis`
+> - **Windows RJ45 IP** (e.g. `192.168.137.50`) → open `http://192.168.137.50/diagnosis`
+> - **Linux RJ45 IP** (e.g. `10.42.0.70`) → open `http://10.42.0.70/diagnosis`
+
+---
+
+## Step 4 — Deploy the Hardware Diagnosis Console (`camera_web`)
+
+The diagnosis console combines **MediaMTX** (~28 MB) and a single static **Go** binary (~6.2 MB with the entire HTML/CSS/JS UI embedded inside — **under 35 MB total** on the Pi).
+
+### Prerequisite on Your Computer
+- Install [Go 1.22+](https://go.dev/dl/) (the Pi itself does **not** need Go installed — your computer cross-compiles the ARM64 binary automatically!).
+- **First-time install only:** the Pi needs internet access once so `install_on_pi.sh` can download MediaMTX (~28 MB) from GitHub. Future UI/code updates work completely offline over RJ45!
+
+### Deploy from **Windows (PowerShell)**
+Replace `rodentcam@192.168.137.50` with your Pi's actual username and IP (from Step 3), and optionally pass your SIM card's phone number:
+```powershell
+cd camera_web\deploy
+.\deploy_to_pi.ps1 rodentcam@192.168.137.50
+# Optional — customize the module SIM number displayed in the UI:
+.\deploy_to_pi.ps1 rodentcam@192.168.137.50 -SimNumber "+94768728494"
+```
+*(If PowerShell says running scripts is disabled, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.)*
+
+### Deploy from **Linux or macOS**
 ```bash
 cd camera_web/deploy
 ./deploy_to_pi.sh rodentcam@10.42.0.70
+# Optional — customize the module SIM number:
+./deploy_to_pi.sh rodentcam@10.42.0.70 +94768728494
 ```
-This cross-compiles `rodentcam-web` for `linux/arm64`, installs ARM64 MediaMTX if missing, enables I2C & `dialout` permissions, starts `mediamtx.service` and `rodentcam-web.service` on port 80, and prints the live URL:
-- `http://raspbpi4.local/diagnosis` (or `http://10.42.0.70/diagnosis`)
-- RTSP feed (for VLC / OpenCV / AI pipelines): `rtsp://10.42.0.70:8554/cam`
+
+### Open the Dashboard
+In any browser (laptop or phone on the same network), open:
+- **`http://<PI_IP>/diagnosis`** (for example `http://10.42.0.70/diagnosis`, `http://192.168.137.50/diagnosis`, or `http://raspbpi4.local/diagnosis`)
 
 ---
 
-## Running Tests
+## Step 5 — What You Can Check in `/diagnosis`
+
+1. **Camera Tab (Camera Module 3)**:
+   - Low-latency hardware H.264 **WebRTC** live viewfinder
+   - **Camera ON / OFF**, **HDR** quick toggle, **3×3 Grid**, **Focus Brackets**, **Fullscreen**
+   - **PHOTO** mode (instant JPEG snapshot + thumbnail preview) and **VIDEO** mode (space-saving H.264 `.mp4` recording + live timer)
+   - Full controls: Autofocus (`AF-C` / `AF-S` / `MF` manual focus slider), AF range/speed, exposure, shutter, gain, AWB, brightness, contrast, saturation, sharpness, flip, resolution, FPS, bitrate, and Clips download/delete.
+2. **Temp Sensor Tab (Adafruit SHT45)**:
+   - Pure-Go `/dev/i2c-1` (`0x44`) driver with CRC-8 verification
+   - Live **Temperature (°C)**, **Humidity (%)**, **Dew Point (°C)**, Min/Max stats, and a 2-second updating trend chart.
+3. **GSM & GPS Tab (Waveshare SIM868)**:
+   - Live 2G signal strength (`CSQ 0–31` & dBm; protocol target is `≥ 10`), carrier, registration status, SIM readiness, model, IMEI, and module SIM number.
+   - Live **GPS coordinates (WGS-84)** pinned on **OpenStreetMap**, with satellite count, altitude, HDOP, UTC time, and 1-click coordinate copy.
+   - **SMS Diagnostic Test**: enter a phone number + message (**capped at 20 words** on both UI and backend) and send a real SMS through the SIM868.
+
+---
+
+## Quick Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!` on SSH | Happens after re-flashing the SD card. Run `ssh-keygen -R <PI_IP>` on your computer, then SSH again. |
+| Linux RJ45 stops working after Pi reboot / cable wiggle | NetworkManager fell back to `Wired connection 1`. Re-run `nmcli connection up Pi-Ethernet-Share`. |
+| Temp Sensor shows `open /dev/i2c-1: no such file` | Enable I2C (`sudo raspi-config nonint do_i2c 0`) and reboot the Pi once (`sudo reboot`). |
+| GSM shows `No AT response` or `/dev/ttyUSB0` missing | Check SIM868 jumpers are on **Position A**, cable is in a **blue USB 3.0 port** (data cable, not charge-only), and press **`PWRKEY`** for 2 seconds. |
+| GPS stays on `ACQUIRING` | Cold start takes 1–3 minutes. Place the GPS ceramic antenna facing upward near a window or outdoors. |
+| Check service logs on the Pi | `sudo journalctl -u rodentcam-web -u mediamtx -n 50` |
+
+---
+
+## Running Unit Tests
 
 ```bash
 # Rust flash_tui tests
 cd flash_tui && cargo test
 
-# Go camera_web tests
-cd ../camera_web && go test ./...
+# Go camera_web tests (Camera + SHT45 + SIM868/SMS)
+cd ../camera_web && go test -v ./...
 ```
 
 ## License
