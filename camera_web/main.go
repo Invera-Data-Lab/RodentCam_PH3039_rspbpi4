@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/camera"
+	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/gsm"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sensor"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sysinfo"
 )
@@ -33,6 +34,7 @@ type appServer struct {
 	recordDir    string
 	mtx          *camera.MediaMTXClient
 	sensorMon    *sensor.Monitor
+	gsmMon       *gsm.Monitor
 }
 
 type statusResponse struct {
@@ -41,6 +43,7 @@ type statusResponse struct {
 	Stream        camera.PathRuntime `json:"stream"`
 	System        sysinfo.Metrics    `json:"system"`
 	Sensor        sensor.Status      `json:"sensor"`
+	GSM           gsm.Status         `json:"gsm"`
 }
 
 type recordingItem struct {
@@ -58,6 +61,8 @@ func main() {
 	startOn := flag.Bool("start-on", true, "Enable camera stream automatically on server startup")
 	i2cBus := flag.String("i2c-bus", sensor.DefaultSHT45Bus, "Linux I2C bus device for Adafruit SHT45")
 	sht45Addr := flag.Uint("sht45-addr", sensor.DefaultSHT45Addr, "I2C 7-bit address for Adafruit SHT45 (default 0x44)")
+	gsmDev := flag.String("gsm-dev", gsm.DefaultDevice, "Serial device for Waveshare SIM868 USB modem")
+	simNumber := flag.String("sim-number", "+94768728494", "SIM card phone number installed in the SIM868 module")
 	flag.Parse()
 
 	settingsFile := filepath.Join(*dataDir, "settings.json")
@@ -74,10 +79,15 @@ func main() {
 
 	recordPattern := filepath.Join(recordDir, "%path_%Y-%m-%d_%H-%M-%S")
 	mtxClient := camera.NewMediaMTXClient(*mtxAPI, *mtxWebRTC, *pathName, recordPattern)
+
+	stopBg := make(chan struct{})
+	defer close(stopBg)
+
 	sensorMon := sensor.NewMonitor(*i2cBus, uint16(*sht45Addr), 90)
-	stopSensor := make(chan struct{})
-	sensorMon.Start(2*time.Second, stopSensor)
-	defer close(stopSensor)
+	sensorMon.Start(2*time.Second, stopBg)
+
+	gsmMon := gsm.NewMonitor(*gsmDev, *simNumber)
+	gsmMon.Start(6*time.Second, stopBg)
 
 	srv := &appServer{
 		cameraOn:     *startOn,
@@ -86,6 +96,7 @@ func main() {
 		recordDir:    recordDir,
 		mtx:          mtxClient,
 		sensorMon:    sensorMon,
+		gsmMon:       gsmMon,
 	}
 
 	// Best-effort initial sync with MediaMTX (retries briefly in case MediaMTX is still booting)
@@ -101,7 +112,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("RodentCam web UI listening on http://%s/camera (MediaMTX API: %s)", *addr, *mtxAPI)
+		log.Printf("RodentCam Diagnostics Console listening on http://%s/diagnosis (MediaMTX API: %s)", *addr, *mtxAPI)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server error: %v", err)
 		}
@@ -142,28 +153,31 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	}
 	staticHandler := http.FileServer(http.FS(sub))
 
-	// Redirect root -> /camera
+	// Redirect root and /dignosis alias -> /diagnosis (/camera removed)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/camera", http.StatusFound)
+		if r.URL.Path == "/" || r.URL.Path == "/dignosis" || r.URL.Path == "/dignosis/" {
+			http.Redirect(w, r, "/diagnosis", http.StatusFound)
 			return
 		}
 		http.NotFound(w, r)
 	})
 
-	// Serve index.html at /camera and /camera/
-	mux.HandleFunc("/camera", s.serveIndex)
-	mux.HandleFunc("/camera/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/camera/" {
+	// Serve index.html and static assets under /diagnosis
+	mux.HandleFunc("/diagnosis", s.serveIndex)
+	mux.HandleFunc("/diagnosis/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/diagnosis/" {
 			s.serveIndex(w, r)
 			return
 		}
-		http.StripPrefix("/camera/", staticHandler).ServeHTTP(w, r)
+		http.StripPrefix("/diagnosis/", staticHandler).ServeHTTP(w, r)
 	})
 
 	// API endpoints
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/sensor", s.handleSensor)
+	mux.HandleFunc("/api/gsm", s.handleGSM)
+	mux.HandleFunc("/api/gsm/refresh", s.handleGSMRefresh)
+	mux.HandleFunc("/api/gsm/sms", s.handleGSMSMS)
 	mux.HandleFunc("/api/camera/power", s.handlePower)
 	mux.HandleFunc("/api/settings", s.handleSettings)
 	mux.HandleFunc("/api/settings/reset", s.handleResetSettings)
@@ -199,6 +213,7 @@ func (s *appServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Stream:        s.mtx.GetPathRuntime(r.Context()),
 		System:        sysinfo.Collect(s.recordDir),
 		Sensor:        s.sensorMon.Snapshot(false),
+		GSM:           s.gsmMon.Snapshot(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -209,6 +224,55 @@ func (s *appServer) handleSensor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.sensorMon.Snapshot(true))
+}
+
+func (s *appServer) handleGSM(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.gsmMon.Snapshot())
+}
+
+func (s *appServer) handleGSMRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.gsmMon.PollOnce()
+	writeJSON(w, http.StatusOK, s.gsmMon.Snapshot())
+}
+
+func (s *appServer) handleGSMSMS(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		To      string `json:"to"`
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	rec, err := s.gsmMon.SendSMS(req.To, req.Message)
+	if err != nil {
+		code := http.StatusBadGateway
+		if rec.Timestamp == "" {
+			// Failed validation before talking to modem
+			code = http.StatusBadRequest
+		}
+		writeJSON(w, code, map[string]any{
+			"error":  err.Error(),
+			"record": rec,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sent":   true,
+		"record": rec,
+	})
 }
 
 func (s *appServer) handlePower(w http.ResponseWriter, r *http.Request) {
