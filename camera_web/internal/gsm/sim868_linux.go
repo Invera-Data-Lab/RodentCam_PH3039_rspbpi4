@@ -4,7 +4,9 @@ package gsm
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -108,6 +110,11 @@ func readUntil(f *os.File, timeout time.Duration, markers []string) (string, err
 			}
 		}
 		if err != nil {
+			// With termios VMIN=0, VTIME=1 (100ms), Go's os.File.Read translates a 0-byte
+			// kernel read timeout into io.EOF. Keep waiting until the command deadline expires.
+			if errors.Is(err, io.EOF) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
+				continue
+			}
 			if out.Len() > 0 {
 				return out.String(), nil
 			}
@@ -184,9 +191,11 @@ func (m *Monitor) sendSMSLocked(to, msg string) (string, error) {
 	defer f.Close()
 
 	_, _ = sendAT(f, "ATE0", 600*time.Millisecond)
+	_, _ = sendAT(f, "AT+CMEE=2", 600*time.Millisecond)
 	if r, err := sendAT(f, "AT+CMGF=1", 1500*time.Millisecond); err != nil || !strings.Contains(r, "OK") {
 		return "", fmt.Errorf("failed setting SMS text mode (AT+CMGF=1): %s", strings.TrimSpace(r))
 	}
+	_, _ = sendAT(f, `AT+CSCS="GSM"`, 800*time.Millisecond)
 
 	drainSerial(f)
 	if _, err := f.Write([]byte(fmt.Sprintf("AT+CMGS=\"%s\"\r", to))); err != nil {

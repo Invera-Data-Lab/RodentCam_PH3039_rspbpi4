@@ -569,7 +569,8 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 12px;
 }
 
-.signal-bar-wrap { padding-top: 2px; }
+.signal-bar-wrap { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; }
+.signal-label-row { display: flex; justify-content: space-between; font-size: 0.72rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .signal-bar { height: 6px; border-radius: 999px; background: var(--hairline); overflow: hidden; }
 .signal-fill { height: 100%; border-radius: 999px; background: var(--blue); transition: width 0.3s ease, background 0.3s ease; }
 .signal-fill.ok { background: var(--green); }

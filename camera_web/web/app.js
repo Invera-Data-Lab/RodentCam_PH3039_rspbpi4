@@ -75,6 +75,7 @@
   const gsmReg = document.getElementById("gsmReg");
   const gsmSimNum = document.getElementById("gsmSimNum");
   const gsmSimStatus = document.getElementById("gsmSimStatus");
+  const gsmSignalPct = document.getElementById("gsmSignalPct");
   const gsmSignalFill = document.getElementById("gsmSignalFill");
   const gsmModel = document.getElementById("gsmModel");
   const gsmImei = document.getElementById("gsmImei");
@@ -675,11 +676,14 @@
       gsmCsq.innerHTML = `${g.signalRssi}<small>/31</small>`;
       const dbmStr = typeof g.signalDbm === "number" ? `${g.signalDbm} dBm` : "";
       gsmDbm.textContent = `${dbmStr} • ${g.signalOk ? "Good (≥10)" : "Weak (<10)"}`;
-      gsmSignalFill.style.width = `${Math.max(4, g.signalPercent || 0)}%`;
+      const pct = Math.max(0, Math.min(100, g.signalPercent || 0));
+      gsmSignalPct.textContent = `${pct}% (${g.signalRssi}/31)`;
+      gsmSignalFill.style.width = `${Math.max(4, pct)}%`;
       gsmSignalFill.className = `signal-fill ${g.signalOk ? "ok" : "low"}`;
     } else {
       gsmCsq.innerHTML = `--<small>/31</small>`;
       gsmDbm.textContent = "No signal";
+      gsmSignalPct.textContent = "0%";
       gsmSignalFill.style.width = "0%";
       gsmSignalFill.className = "signal-fill";
     }
