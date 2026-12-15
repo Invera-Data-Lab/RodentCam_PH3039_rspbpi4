@@ -6,9 +6,22 @@
   const btnReconnect = document.getElementById("btnReconnect");
   const statusDot = document.getElementById("statusDot");
   const hostLabel = document.getElementById("hostLabel");
+  const metricEnv = document.getElementById("metricEnv");
   const metricTemp = document.getElementById("metricTemp");
   const metricDisk = document.getElementById("metricDisk");
   const metricViewers = document.getElementById("metricViewers");
+
+  // SHT45 Environment card
+  const sensorDot = document.getElementById("sensorDot");
+  const sensorChip = document.getElementById("sensorChip");
+  const sensorState = document.getElementById("sensorState");
+  const shtTemp = document.getElementById("shtTemp");
+  const shtHum = document.getElementById("shtHum");
+  const shtDew = document.getElementById("shtDew");
+  const sparkTempLine = document.getElementById("sparkTempLine");
+  const sparkTempArea = document.getElementById("sparkTempArea");
+  const sparkHumLine = document.getElementById("sparkHumLine");
+  const sparkRange = document.getElementById("sparkRange");
 
   // Viewfinder HUD
   const vfRecDot = document.getElementById("vfRecDot");
@@ -341,7 +354,7 @@
 
       hostLabel.textContent = `${data.system.hostname || location.hostname}.local`;
       if (typeof data.system.cpuTempC === "number") {
-        metricTemp.textContent = `${data.system.cpuTempC.toFixed(1)}°C`;
+        metricTemp.textContent = `CPU ${data.system.cpuTempC.toFixed(1)}°C`;
       }
       if (data.system.diskFreeBytes) {
         metricDisk.textContent = `SD ${formatBytes(data.system.diskFreeBytes)}`;
@@ -588,9 +601,81 @@
   btnRefreshRec.addEventListener("click", () => loadRecordings());
   window.addEventListener("beforeunload", () => stopStream());
 
+  function buildSparkPath(values, width, height, padY, minVal, maxVal) {
+    if (!values.length) return { line: "", area: "" };
+    const span = Math.max(0.5, maxVal - minVal);
+    const stepX = values.length > 1 ? width / (values.length - 1) : 0;
+    const pts = values.map((v, i) => {
+      const x = values.length > 1 ? i * stepX : width / 2;
+      const norm = (v - minVal) / span;
+      const y = height - padY - norm * (height - padY * 2);
+      return [x, Math.max(padY, Math.min(height - padY, y))];
+    });
+    const line = pts
+      .map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`)
+      .join(" ");
+    const area =
+      pts.length > 1
+        ? `${line} L${pts[pts.length - 1][0].toFixed(1)},${height} L${pts[0][0].toFixed(1)},${height} Z`
+        : "";
+    return { line, area };
+  }
+
+  async function pollSensor() {
+    try {
+      const res = await fetch("/api/sensor");
+      if (!res.ok) return;
+      const s = await res.json();
+
+      sensorChip.textContent = `SHT45 • ${s.address || "0x44"}`;
+
+      if (s.connected && typeof s.temperatureC === "number" && typeof s.humidityPct === "number") {
+        sensorDot.className = "sensor-dot ok";
+        shtTemp.innerHTML = `${s.temperatureC.toFixed(2)}<small>°C</small>`;
+        shtHum.innerHTML = `${s.humidityPct.toFixed(1)}<small>%</small>`;
+        shtDew.innerHTML = `${(s.dewPointC ?? 0).toFixed(1)}<small>°C</small>`;
+        metricEnv.textContent = `${s.temperatureC.toFixed(1)}°C • ${s.humidityPct.toFixed(0)}% RH`;
+        metricEnv.classList.remove("hidden");
+        const tStr = s.updatedAt ? new Date(s.updatedAt).toLocaleTimeString() : "live";
+        sensorState.textContent = `Live • ${tStr}`;
+
+        const hist = Array.isArray(s.history) ? s.history : [];
+        if (hist.length >= 2) {
+          const temps = hist.map((r) => r.temperatureC);
+          const hums = hist.map((r) => r.humidityPct);
+          const tMin = Math.min(...temps) - 0.5;
+          const tMax = Math.max(...temps) + 0.5;
+          const hMin = Math.max(0, Math.min(...hums) - 2);
+          const hMax = Math.min(100, Math.max(...hums) + 2);
+
+          const tp = buildSparkPath(temps, 360, 72, 8, tMin, tMax);
+          const hp = buildSparkPath(hums, 360, 72, 8, hMin, hMax);
+          sparkTempLine.setAttribute("d", tp.line);
+          sparkTempArea.setAttribute("d", tp.area);
+          sparkHumLine.setAttribute("d", hp.line);
+          sparkRange.textContent = `${Math.min(...temps).toFixed(1)}–${Math.max(...temps).toFixed(1)}°C • ${hist.length} pts`;
+        }
+      } else {
+        sensorDot.className = "sensor-dot warn";
+        shtTemp.innerHTML = `--.-<small>°C</small>`;
+        shtHum.innerHTML = `--.-<small>%</small>`;
+        shtDew.innerHTML = `--.-<small>°C</small>`;
+        metricEnv.classList.add("hidden");
+        sensorState.textContent = s.error ? `Not detected (${s.error})` : "Waiting for SHT45 on I2C...";
+        sparkTempLine.setAttribute("d", "");
+        sparkTempArea.setAttribute("d", "");
+        sparkHumLine.setAttribute("d", "");
+      }
+    } catch {
+      sensorDot.className = "sensor-dot warn";
+    }
+  }
+
   // Boot
   pollStatus().then(() => {
     if (cameraEnabled) startWebRTC();
   });
+  pollSensor();
   setInterval(pollStatus, 4000);
+  setInterval(pollSensor, 2000);
 })();

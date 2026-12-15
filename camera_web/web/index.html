@@ -17,14 +17,16 @@
         <span class="brand-sub" id="hostLabel">raspbpi4.local</span>
       </div>
       <div class="header-right">
-        <span class="pill-metric" id="metricTemp">--°C</span>
+        <span class="pill-metric pill-sensor hidden" id="metricEnv">--°C • --%</span>
+        <span class="pill-metric" id="metricTemp">CPU --°C</span>
         <span class="pill-metric" id="metricDisk">SD --</span>
         <span class="pill-metric" id="metricViewers">0 watching</span>
       </div>
     </header>
 
     <main class="workspace">
-      <!-- Left: Minimal White Camera Body Shell -->
+      <!-- Left column: Camera Shell + Live SHT45 Environment Card -->
+      <div class="left-col">
       <section class="camera-shell">
         <div class="camera-deck">
           <!-- Left slim icon rail -->
@@ -137,6 +139,52 @@
           <span class="readout-box" id="readoutAwb">AWB</span>
         </div>
       </section>
+
+      <!-- Live SHT45 Environment Telemetry Card -->
+      <section class="sensor-card" id="sensorCard">
+        <div class="sensor-head">
+          <div class="sensor-title-wrap">
+            <span class="sensor-dot" id="sensorDot"></span>
+            <span class="sensor-title">ENVIRONMENT</span>
+            <span class="sensor-chip" id="sensorChip">SHT45 • 0x44</span>
+          </div>
+          <span class="sensor-state" id="sensorState">Scanning I2C...</span>
+        </div>
+
+        <div class="sensor-body">
+          <div class="sensor-stats">
+            <div class="stat-block">
+              <span class="stat-label">TEMPERATURE</span>
+              <span class="stat-value" id="shtTemp">--.-<small>°C</small></span>
+            </div>
+            <div class="stat-block">
+              <span class="stat-label">HUMIDITY</span>
+              <span class="stat-value stat-hum" id="shtHum">--.-<small>%</small></span>
+            </div>
+            <div class="stat-block">
+              <span class="stat-label">DEW POINT</span>
+              <span class="stat-value stat-sub" id="shtDew">--.-<small>°C</small></span>
+            </div>
+          </div>
+
+          <div class="spark-wrap">
+            <svg id="sensorSpark" class="spark-svg" viewBox="0 0 360 72" preserveAspectRatio="none" aria-label="Live temperature and humidity trend">
+              <line x1="0" y1="18" x2="360" y2="18" class="spark-grid" />
+              <line x1="0" y1="36" x2="360" y2="36" class="spark-grid" />
+              <line x1="0" y1="54" x2="360" y2="54" class="spark-grid" />
+              <path id="sparkTempArea" class="spark-area-temp" d="" />
+              <path id="sparkTempLine" class="spark-line-temp" d="" />
+              <path id="sparkHumLine" class="spark-line-hum" d="" />
+            </svg>
+            <div class="spark-legend">
+              <span><i class="leg-dot temp"></i>Temp (°C)</span>
+              <span><i class="leg-dot hum"></i>Humidity (%)</span>
+              <span class="spark-range" id="sparkRange">Live • 2s</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      </div>
 
       <!-- Right: Minimal White Settings Panel -->
       <aside class="panel-card">
