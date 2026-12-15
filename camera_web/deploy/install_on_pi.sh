@@ -51,7 +51,7 @@ if command -v raspi-config >/dev/null 2>&1; then
   raspi-config nonint do_i2c 0 2>/dev/null || true
 fi
 modprobe i2c-dev 2>/dev/null || true
-usermod -aG i2c "${PI_USER}" 2>/dev/null || true
+usermod -aG i2c,dialout "${PI_USER}" 2>/dev/null || true
 
 if [[ -f "${SCRIPT_DIR}/rodentcam-web" ]]; then
   echo "[3/4] Installing rodentcam-web binary..."
@@ -77,8 +77,8 @@ HOST="$(hostname)"
 IP="$(hostname -I | awk '{print $1}')"
 echo ""
 echo "================================================================"
-echo " RodentCam Web Console is LIVE!"
-echo "   URL : http://${HOST}.local/camera"
-echo "   IP  : http://${IP}/camera"
+echo " RodentCam Hardware Diagnosis Console is LIVE!"
+echo "   URL : http://${HOST}.local/diagnosis"
+echo "   IP  : http://${IP}/diagnosis"
 echo "   RTSP: rtsp://${IP}:8554/cam"
 echo "================================================================"

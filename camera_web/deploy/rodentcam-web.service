@@ -7,10 +7,10 @@ Wants=mediamtx.service
 Type=simple
 User=rodentcam
 Group=rodentcam
-SupplementaryGroups=i2c
+SupplementaryGroups=i2c dialout
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-ExecStart=/usr/local/bin/rodentcam-web -addr :80 -data-dir /var/lib/rodentcam
+ExecStart=/usr/local/bin/rodentcam-web -addr :80 -data-dir /var/lib/rodentcam -sim-number +94768728494
 Restart=always
 RestartSec=3
 

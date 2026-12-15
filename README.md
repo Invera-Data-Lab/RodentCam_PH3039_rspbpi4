@@ -8,7 +8,7 @@ Headless Raspberry Pi 4 provisioning, OS flashing, and setup tooling for the **R
 .
 ├── images/          # Place Raspberry Pi OS images (.img, .img.xz, .img.gz) here (gitignored, kept via .gitkeep)
 ├── flash_tui/       # Cross-platform Rust + Ratatui terminal UI flasher (Linux, macOS, Windows)
-├── camera_web/      # Lightweight Go + MediaMTX WebRTC camera console (http://<host>.local/camera)
+├── camera_web/      # Lightweight Go + MediaMTX Hardware Diagnosis Console (http://<host>.local/diagnosis)
 ├── LICENSE          # MIT License
 └── README.md
 ```
@@ -106,25 +106,23 @@ The Pi's `eth0` is preconfigured for DHCP. Connect an RJ45 cable directly betwee
 
 ---
 
-## `camera_web` — Lightweight WebRTC Camera Console (`Go` + `MediaMTX`)
+## `camera_web` — Lightweight Hardware Diagnosis Console (`Go` + `MediaMTX`)
 
-`camera_web` provides a responsive browser dashboard at **`http://<hostname>.local/camera`** (e.g., `http://raspbpi4.local/camera` or `http://192.168.1.21/camera`) using **MediaMTX** (~28 MB) + a single static **Go** binary (~6.1 MB with embedded HTML/CSS/JS) — total footprint **under ~35 MB** on the Pi 4.
+`camera_web` provides a minimal white 3-tab browser dashboard at **`http://<hostname>.local/diagnosis`** (e.g., `http://raspbpi4.local/diagnosis` or `http://10.42.0.70/diagnosis`) using **MediaMTX** (~28 MB) + a single static **Go** binary (~6.3 MB with embedded HTML/CSS/JS) — total footprint **under ~35 MB** on the Pi 4.
 
 ### Capabilities
-- **Hardware H.264 WebRTC streaming (~200 ms latency)** via MediaMTX native `rpiCamera` support (works on desktop & mobile browsers with minimal Wi-Fi bandwidth and CPU).
-- **Camera ON / OFF toggle**: cleanly powers down the sensor when idle.
-- **Full Camera Module 3 (IMX708) controls**: Autofocus mode (`continuous` / `auto` / `manual`), manual lens focus slider, AF range & speed, hardware **HDR**, exposure/shutter/gain, white balance (AWB), brightness/contrast/saturation/sharpness, H/V flip, resolution, FPS, and H.264 bitrate.
-- **Space-saving H.264 `.mp4` recording & snapshots**: toggle recording ON/OFF, download or delete recordings, and capture instant JPEG snapshots right from the browser.
-- **Live Pi telemetry**: CPU temperature, SD card free space, and active viewer count.
+- **Tab 1 — Camera Module 3 (IMX708)**: Hardware H.264 WebRTC streaming (~200 ms latency), Camera ON/OFF, live autofocus/manual lens focus, HDR, exposure/shutter/gain/AWB, resolution/FPS/bitrate, H.264 `.mp4` recording, and instant JPEG snapshots.
+- **Tab 2 — Temp Sensor (Adafruit SHT45)**: Pure-Go `/dev/i2c-1` (`0x44`) driver with Sensirion CRC-8 validation, live Temperature (°C), Relative Humidity (%), Dew Point (°C), min/max stats, and a 2-second updating SVG trend chart (`/api/sensor`).
+- **Tab 3 — GSM & GPS (Waveshare SIM868)**: Pure-Go `/dev/ttyUSB0` AT driver displaying live 2G signal strength (CSQ / dBm), carrier, network registration, IMEI, module SIM (`+94768728494`), live GNSS coordinates embedded on **OpenStreetMap**, and a 20-word-capped **SMS diagnostic tester** (`/api/gsm`, `/api/gsm/sms`).
 
 ### One-Command Deploy from Your Laptop to the Raspberry Pi 4
 ```bash
 cd camera_web/deploy
-./deploy_to_pi.sh rodentcam@192.168.1.21
+./deploy_to_pi.sh rodentcam@10.42.0.70
 ```
-This cross-compiles `rodentcam-web` for `linux/arm64`, installs the official ARM64 MediaMTX binary on the Pi, configures and starts `mediamtx.service` and `rodentcam-web.service` (on port 80 via `CAP_NET_BIND_SERVICE`), and prints the live URL:
-- `http://raspbpi4.local/camera` (or `http://192.168.1.21/camera`)
-- RTSP feed (for VLC / OpenCV / AI pipelines): `rtsp://192.168.1.21:8554/cam`
+This cross-compiles `rodentcam-web` for `linux/arm64`, installs ARM64 MediaMTX if missing, enables I2C & `dialout` permissions, starts `mediamtx.service` and `rodentcam-web.service` on port 80, and prints the live URL:
+- `http://raspbpi4.local/diagnosis` (or `http://10.42.0.70/diagnosis`)
+- RTSP feed (for VLC / OpenCV / AI pipelines): `rtsp://10.42.0.70:8554/cam`
 
 ---
 
