@@ -24,21 +24,21 @@ esac
 
 echo "[1/4] Checking MediaMTX installation (${MTX_ARCH})..."
 if [[ ! -x /usr/local/bin/mediamtx ]]; then
-  echo "      Fetching latest MediaMTX release from GitHub..."
-  MTX_URL="$(curl -fsSL https://api.github.com/repos/bluenviron/mediamtx/releases/latest \
-    | grep -Eo "https://github\.com/bluenviron/mediamtx/releases/download/[^\"]*${MTX_ARCH}\.tar\.gz" \
-    | head -n 1)"
-  if [[ -z "${MTX_URL}" ]]; then
-    echo "ERROR: Could not determine latest MediaMTX download URL for ${MTX_ARCH}."
-    exit 1
+  echo "      Resolving latest MediaMTX release (avoiding api.github.com 403 rate limits)..."
+  FINAL_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/bluenviron/mediamtx/releases/latest 2>/dev/null || true)"
+  MTX_TAG="${FINAL_URL##*/}"
+  if [[ ! "${MTX_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    MTX_TAG="v1.22.1"
+    echo "      Falling back to pinned MediaMTX release ${MTX_TAG}."
   fi
+  MTX_URL="https://github.com/bluenviron/mediamtx/releases/download/${MTX_TAG}/mediamtx_${MTX_TAG}_${MTX_ARCH}.tar.gz"
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "${TMP_DIR}"' EXIT
   echo "      Downloading ${MTX_URL}..."
-  curl -fsSL "${MTX_URL}" -o "${TMP_DIR}/mediamtx.tar.gz"
+  curl -fsSL --retry 3 "${MTX_URL}" -o "${TMP_DIR}/mediamtx.tar.gz"
   tar -xzf "${TMP_DIR}/mediamtx.tar.gz" -C "${TMP_DIR}"
   install -m 0755 "${TMP_DIR}/mediamtx" /usr/local/bin/mediamtx
-  echo "      Installed /usr/local/bin/mediamtx ($(du -h /usr/local/bin/mediamtx | awk '{print $1}'))"
+  echo "      Installed /usr/local/bin/mediamtx (${MTX_TAG}, $(du -h /usr/local/bin/mediamtx | awk '{print $1}'))"
 else
   echo "      /usr/local/bin/mediamtx already installed."
 fi
