@@ -2,13 +2,14 @@
 set -euo pipefail
 
 # Cross-compiles rodentcam-web for Raspberry Pi 4 (ARM64) and deploys it over SSH.
-# Usage: ./deploy_to_pi.sh <user>@<host_or_ip>
-# Example: ./deploy_to_pi.sh rodentcam@192.168.1.21
+# Usage: ./deploy_to_pi.sh <user>@<host_or_ip> [SIM_NUMBER]
+# Example: ./deploy_to_pi.sh rodentcam@10.42.0.70 +94768728494
 
 TARGET="${1:-}"
+SIM_NUMBER="${2:-+94768728494}"
 if [[ -z "${TARGET}" ]]; then
-  echo "Usage: $0 <user>@<pi-host-or-ip>"
-  echo "Example: $0 rodentcam@192.168.1.21"
+  echo "Usage: $0 <user>@<pi-host-or-ip> [SIM_NUMBER]"
+  echo "Example: $0 rodentcam@10.42.0.70 +94768728494"
   exit 1
 fi
 
@@ -37,4 +38,4 @@ scp \
   "${TARGET}:/tmp/rodentcam-deploy/"
 
 echo "[3/3] Running installer on Raspberry Pi 4..."
-ssh -t "${TARGET}" "chmod +x /tmp/rodentcam-deploy/install_on_pi.sh && sudo /tmp/rodentcam-deploy/install_on_pi.sh '${PI_USER}'"
+ssh -t "${TARGET}" "sed -i 's/-sim-number [^ ]*/-sim-number ${SIM_NUMBER}/' /tmp/rodentcam-deploy/rodentcam-web.service && chmod +x /tmp/rodentcam-deploy/install_on_pi.sh && sudo /tmp/rodentcam-deploy/install_on_pi.sh '${PI_USER}'"
