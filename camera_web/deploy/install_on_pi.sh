@@ -43,10 +43,15 @@ else
   echo "      /usr/local/bin/mediamtx already installed."
 fi
 
-echo "[2/4] Installing configuration & data directories..."
+echo "[2/4] Installing configuration, I2C permissions & data directories..."
 install -d -m 0755 /etc/mediamtx
 install -m 0644 "${SCRIPT_DIR}/mediamtx.yml" /etc/mediamtx/mediamtx.yml
 install -d -o "${PI_USER}" -g "${PI_USER}" -m 0755 /var/lib/rodentcam /var/lib/rodentcam/recordings
+if command -v raspi-config >/dev/null 2>&1; then
+  raspi-config nonint do_i2c 0 2>/dev/null || true
+fi
+modprobe i2c-dev 2>/dev/null || true
+usermod -aG i2c "${PI_USER}" 2>/dev/null || true
 
 if [[ -f "${SCRIPT_DIR}/rodentcam-web" ]]; then
   echo "[3/4] Installing rodentcam-web binary..."

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/camera"
+	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sensor"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sysinfo"
 )
 
@@ -31,6 +32,7 @@ type appServer struct {
 	settingsFile string
 	recordDir    string
 	mtx          *camera.MediaMTXClient
+	sensorMon    *sensor.Monitor
 }
 
 type statusResponse struct {
@@ -38,6 +40,7 @@ type statusResponse struct {
 	Settings      camera.Settings    `json:"settings"`
 	Stream        camera.PathRuntime `json:"stream"`
 	System        sysinfo.Metrics    `json:"system"`
+	Sensor        sensor.Status      `json:"sensor"`
 }
 
 type recordingItem struct {
@@ -53,6 +56,8 @@ func main() {
 	pathName := flag.String("path", "cam", "MediaMTX path name for the camera stream")
 	dataDir := flag.String("data-dir", "/var/lib/rodentcam", "Directory for persisted settings and recordings")
 	startOn := flag.Bool("start-on", true, "Enable camera stream automatically on server startup")
+	i2cBus := flag.String("i2c-bus", sensor.DefaultSHT45Bus, "Linux I2C bus device for Adafruit SHT45")
+	sht45Addr := flag.Uint("sht45-addr", sensor.DefaultSHT45Addr, "I2C 7-bit address for Adafruit SHT45 (default 0x44)")
 	flag.Parse()
 
 	settingsFile := filepath.Join(*dataDir, "settings.json")
@@ -69,6 +74,10 @@ func main() {
 
 	recordPattern := filepath.Join(recordDir, "%path_%Y-%m-%d_%H-%M-%S")
 	mtxClient := camera.NewMediaMTXClient(*mtxAPI, *mtxWebRTC, *pathName, recordPattern)
+	sensorMon := sensor.NewMonitor(*i2cBus, uint16(*sht45Addr), 90)
+	stopSensor := make(chan struct{})
+	sensorMon.Start(2*time.Second, stopSensor)
+	defer close(stopSensor)
 
 	srv := &appServer{
 		cameraOn:     *startOn,
@@ -76,6 +85,7 @@ func main() {
 		settingsFile: settingsFile,
 		recordDir:    recordDir,
 		mtx:          mtxClient,
+		sensorMon:    sensorMon,
 	}
 
 	// Best-effort initial sync with MediaMTX (retries briefly in case MediaMTX is still booting)
@@ -153,6 +163,7 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 
 	// API endpoints
 	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/sensor", s.handleSensor)
 	mux.HandleFunc("/api/camera/power", s.handlePower)
 	mux.HandleFunc("/api/settings", s.handleSettings)
 	mux.HandleFunc("/api/settings/reset", s.handleResetSettings)
@@ -187,8 +198,17 @@ func (s *appServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Settings:      cfg,
 		Stream:        s.mtx.GetPathRuntime(r.Context()),
 		System:        sysinfo.Collect(s.recordDir),
+		Sensor:        s.sensorMon.Snapshot(false),
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *appServer) handleSensor(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.sensorMon.Snapshot(true))
 }
 
 func (s *appServer) handlePower(w http.ResponseWriter, r *http.Request) {
