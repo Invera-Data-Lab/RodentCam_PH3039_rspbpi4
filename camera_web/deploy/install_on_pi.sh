@@ -43,15 +43,23 @@ else
   echo "      /usr/local/bin/mediamtx already installed."
 fi
 
-echo "[2/4] Installing configuration, I2C permissions & data directories..."
+echo "[2/4] Installing configuration, I2C/USB/AudioMoth permissions & data directories..."
 install -d -m 0755 /etc/mediamtx
 install -m 0644 "${SCRIPT_DIR}/mediamtx.yml" /etc/mediamtx/mediamtx.yml
-install -d -o "${PI_USER}" -g "${PI_USER}" -m 0755 /var/lib/rodentcam /var/lib/rodentcam/recordings
+install -d -o "${PI_USER}" -g "${PI_USER}" -m 0755 /var/lib/rodentcam /var/lib/rodentcam/recordings /var/lib/rodentcam/audiomoth
 if command -v raspi-config >/dev/null 2>&1; then
   raspi-config nonint do_i2c 0 2>/dev/null || true
 fi
 modprobe i2c-dev 2>/dev/null || true
-usermod -aG i2c,dialout "${PI_USER}" 2>/dev/null || true
+usermod -aG i2c,dialout,plugdev,audio "${PI_USER}" 2>/dev/null || true
+
+# Allow non-root HID access to Open Acoustic Devices AudioMoth (16d0:06f3)
+cat <<'EOF' > /etc/udev/rules.d/99-audiomoth.rules
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="16d0", ATTRS{idProduct}=="06f3", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="0002", MODE="0660", GROUP="plugdev"
+EOF
+udevadm control --reload-rules 2>/dev/null || true
+udevadm trigger --subsystem-match=hidraw 2>/dev/null || true
 
 if [[ -f "${SCRIPT_DIR}/rodentcam-web" ]]; then
   echo "[3/4] Installing rodentcam-web binary..."

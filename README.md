@@ -56,6 +56,11 @@ Always run `sudo poweroff` and unplug USB-C power before plugging/unplugging rib
 4. Plug the short micro-USB **data** cable from the HAT's `USB TO UART` port into a **blue USB 3.0 port** on the Pi 4 (the black USB 2.0 ports do not work reliably with this board).
 5. Place the HAT beside the Pi. After powering the Pi on, if the HAT's `NET` LED is not blinking, press and hold the HAT's **`PWRKEY`** button for ~2 seconds.
 
+### 1.4 AudioMoth 1.2.0 Acoustic / Ultrasonic Logger
+- **What it captures:** Full-spectrum audio up to **384 kHz** — including **ultrasonic rodent vocalizations (20–90 kHz)**, footsteps/gnawing, and ambient bioacoustics alongside the camera.
+- **How to connect for USB diagnostics:** Slide the side switch to **`USB/OFF`** (middle position) and connect a USB-A to micro-USB **data cable** to the Raspberry Pi 4.
+- **In the field:** Insert a microSD card + 3× AA batteries and switch to **`DEFAULT`** (continuous) or **`CUSTOM`** (scheduled) — it runs standalone inside its waterproof case.
+
 ---
 
 ## Step 2 — Flash the microSD Card (`flash_tui`)
@@ -299,6 +304,10 @@ In any browser (laptop or phone on the same network), open:
    - Live 2G signal strength (`CSQ 0–31` & dBm; protocol target is `≥ 10`), carrier, registration status, SIM readiness, model, IMEI, and module SIM number.
    - Live **GPS coordinates (WGS-84)** pinned on **OpenStreetMap**, with satellite count, altitude, HDOP, UTC time, and 1-click coordinate copy.
    - **SMS Diagnostic Test**: enter a phone number + message (**capped at 20 words** on both UI and backend) and send a real SMS through the SIM868.
+4. **AudioMoth Tab (AudioMoth 1.2.0)**:
+   - Pure-Go `/dev/hidraw*` USB HID driver (Open Acoustic Devices protocol): reads **Hardware UID**, **Firmware Version & Name**, **Battery / USB Power Voltage**, and **Internal RTC Clock & Drift**.
+   - **Sync Clock & Blink LED** button sets the AudioMoth's internal RTC to the Pi's UTC clock and physically blinks the green LED on the board to confirm communication.
+   - **USB Microphone Capture Test**: automatically activates if flashed with `AudioMoth-USB-Microphone` firmware (records a 4 s WAV sample, plots waveform + Peak/RMS dBFS, and plays back in browser).
 
 ---
 
