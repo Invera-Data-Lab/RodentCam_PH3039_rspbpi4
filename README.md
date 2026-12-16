@@ -14,6 +14,7 @@ Everything works **headlessly** (no micro-HDMI cable or external monitor require
 ├── flash_tui/       # Cross-platform Rust TUI to flash & pre-configure Wi-Fi + SSH on microSD
 ├── camera_web/      # Lightweight Go + MediaMTX Diagnosis Console (http://<pi-ip>/diagnosis)
 │   └── deploy/      # One-command deploy scripts for Windows (.ps1) and Linux/macOS (.sh)
+├── scripts/         # SSH key setup & Pi user account helpers (Linux/macOS)
 ├── LICENSE          # MIT License
 └── README.md
 ```
@@ -222,6 +223,36 @@ Plug a standard RJ45 Ethernet cable directly between your computer and the Raspb
 
 ---
 
+### SSH Keys & User Accounts (`scripts/`, Linux/macOS)
+
+Two helper scripts run on **your computer** and set things up on the Pi over SSH.
+
+**Passwordless SSH login** — creates `~/.ssh/id_ed25519` if missing, copies it to the Pi (asks for the Pi password once) and adds a shortcut to `~/.ssh/config`:
+```bash
+cd scripts
+./setup_ssh_key.sh rodentcam@192.168.1.11 sl-01
+ssh sl-01        # from now on, no password
+```
+
+**Create (or update) a user** with the groups a unit needs (`video` camera, `dialout` SIM868 modem, `gpio`/`i2c`/`spi` sensors, plus `sudo` unless `--no-sudo`) and install your SSH key for it. Run it through any existing admin login:
+```bash
+./create_pi_user.sh rodentcam@192.168.1.11 sentinel      # asks for the new password twice
+./create_pi_user.sh sl-01 viewer --no-sudo               # user without admin rights
+```
+The new password is hashed on your computer, so it never appears on a command line or in the Pi's logs. Running the script again for an existing user updates its groups, password and key. For automation, set `PI_USER_PASSWORD` (and `ADMIN_SUDO_PASSWORD` if the admin's `sudo` asks for one).
+
+**Removing the old account afterwards:** the diagnosis services run as the user that deployed them. Before deleting that user, re-run the Step 4 deploy as the new user (it rewrites `User=` in both services), or point the services at the new user by hand:
+```bash
+sudo sed -i 's/^User=rodentcam$/User=sentinel/; s/^Group=rodentcam$/Group=sentinel/' \
+  /etc/systemd/system/rodentcam-web.service /etc/systemd/system/mediamtx.service
+sudo chown -R sentinel:sentinel /var/lib/rodentcam
+sudo systemctl daemon-reload
+sudo rm -f /etc/sudoers.d/90-cloud-init-users   # old user's passwordless sudo rule
+sudo userdel -r rodentcam
+```
+
+---
+
 ## Step 4 — Deploy the Hardware Diagnosis Console (`camera_web`)
 
 The diagnosis console combines **MediaMTX** (~28 MB) and a single static **Go** binary (~6.2 MB with the entire HTML/CSS/JS UI embedded inside — **under 35 MB total** on the Pi).
@@ -281,6 +312,7 @@ In any browser (laptop or phone on the same network), open:
 | GSM shows `No AT response` or `/dev/ttyUSB0` missing | Check SIM868 jumpers are on **Position A**, cable is in a **blue USB 3.0 port** (data cable, not charge-only), and press **`PWRKEY`** for 2 seconds. |
 | GPS stays on `ACQUIRING` | Cold start takes 1–3 minutes. Place the GPS ceramic antenna facing upward near a window or outdoors. |
 | Check service logs on the Pi | `sudo journalctl -u rodentcam-web -u mediamtx -n 50` |
+| Another camera program (e.g. the Rodent-client recorder) fails with "camera in use" | MediaMTX holds the camera while running. Free it with `sudo systemctl disable --now mediamtx rodentcam-web`; start them again only for diagnosis with `sudo systemctl start mediamtx rodentcam-web`. |
 
 ---
 
