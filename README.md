@@ -335,6 +335,8 @@ scp dist/rodentcam-pi-arm64.tar.gz sentinel@<pi>:/tmp/
 ssh -t sentinel@<pi> 'tar -xzf /tmp/rodentcam-pi-arm64.tar.gz -C /tmp && sudo /tmp/rodentcam-pi/bin/rodentcam-update --file /tmp/rodentcam-pi-arm64.tar.gz'
 ```
 
+The bundle also turns on the Pi's **hardware watchdog** (a frozen system is rebooted after ~15 s; a hung shutdown is forced after 2 min) and **persistent logs** (`journalctl -b -1` shows the boot before a crash; capped at 200 MB). There is deliberately no "reboot when offline" rule, because field units run without internet.
+
 To pause automatic updates on a unit: `echo ENABLED=0 | sudo tee /etc/rodentcam/update.conf`.
 
 Anyone who can push to `main` can change what runs on the Pis, so keep `main` protected and changes reviewed.

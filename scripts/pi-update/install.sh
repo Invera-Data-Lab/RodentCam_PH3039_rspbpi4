@@ -23,6 +23,25 @@ if [[ -f /etc/systemd/system/rodentcam-web.service ]]; then
   sed -i 's/^SupplementaryGroups=.*/SupplementaryGroups=i2c dialout plugdev audio/' /etc/systemd/system/rodentcam-web.service
 fi
 
+# Hardware watchdog: if the system freezes, the Pi's watchdog chip reboots it
+# (~15 s); a shutdown/reboot that hangs is forced after 2 min. Applies from
+# the next boot. No "reboot when offline" rule: field units have no internet.
+install -d /etc/systemd/system.conf.d
+cat > /etc/systemd/system.conf.d/rodentcam-watchdog.conf <<'WD'
+[Manager]
+RuntimeWatchdogSec=15s
+RebootWatchdogSec=2min
+WD
+# Keep logs across reboots so a crash can be investigated afterwards
+# (capped so they cannot fill the SD card).
+install -d /var/log/journal /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/rodentcam.conf <<'JD'
+[Journal]
+Storage=persistent
+SystemMaxUse=200M
+JD
+systemctl restart systemd-journald || true
+
 systemctl daemon-reload
 systemctl enable --now rodentcam-mode-request.path >/dev/null 2>&1 || true
 systemctl enable rodentcam-public.service >/dev/null 2>&1 || true
