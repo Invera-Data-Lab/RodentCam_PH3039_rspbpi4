@@ -35,7 +35,9 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-installed="$(cat "$VERSION_FILE" 2>/dev/null || echo none)"
+# A damaged version file (e.g. zero-filled after a power cut) counts as "none".
+read_version() { local v; v="$(tr -cd 'a-z0-9-' < "$VERSION_FILE" 2>/dev/null || true)"; echo "${v:-none}"; }
+installed="$(read_version)"
 fetch() { curl -fsSL --retry 3 --retry-delay 5 --max-time 300 "$@"; }
 
 # Status for the console's Updates card (best effort, root only).
@@ -43,7 +45,7 @@ status() { # result latest critical message
   [[ $EUID -eq 0 ]] || return 0
   local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$(dirname "$STATUS_FILE")"
-  python3 - "$STATUS_FILE" "$now" "$(cat "$VERSION_FILE" 2>/dev/null || echo none)" "$1" "$2" "$3" "$4" <<'PY' || true
+  python3 - "$STATUS_FILE" "$now" "$(read_version)" "$1" "$2" "$3" "$4" <<'PY' || true
 import json, os, sys
 path, now, installed, result, latest, critical, msg = sys.argv[1:8]
 json.dump({"checkedAt": now, "installed": installed, "latest": latest, "critical": critical == "1",

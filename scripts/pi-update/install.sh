@@ -62,5 +62,10 @@ if [[ $ok -ne 1 ]]; then
   fi
   exit 1
 fi
-echo "$NEW_VERSION" > /etc/rodentcam/version
+# Crash-safe write: temp file, flush to disk, atomic rename, flush the directory.
+# (A plain redirect can leave a zero-filled file after a power cut on ext4.)
+printf '%s\n' "$NEW_VERSION" > /etc/rodentcam/version.tmp
+sync /etc/rodentcam/version.tmp
+mv -f /etc/rodentcam/version.tmp /etc/rodentcam/version
+sync /etc/rodentcam
 echo "Installed $NEW_VERSION."
