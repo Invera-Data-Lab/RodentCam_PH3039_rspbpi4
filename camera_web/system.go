@@ -26,8 +26,15 @@ import (
 // modeFile is written by /usr/local/bin/rodentcam-mode.
 const modeFile = "/etc/rodentcam/mode"
 
-// modeCmd switches modes; the console runs it via a NOPASSWD sudoers rule.
-var modeCmd = []string{"sudo", "-n", "/usr/local/bin/rodentcam-mode"}
+// Mode switch requests: the console has no root rights (its unit keeps only
+// CAP_NET_BIND_SERVICE), so it writes the wanted mode to modeRequestFile. The
+// root-run rodentcam-mode-request.path/.service units watch that file, run
+// /usr/local/bin/rodentcam-mode and write the outcome to modeResultFile.
+var (
+	modeRequestFile = "/var/lib/rodentcam/mode-request"
+	modeResultFile  = "/var/lib/rodentcam/mode-result"
+	modeWait        = 90 * time.Second
+)
 
 // Services shown on the dashboard and selectable in Logs.
 var systemUnits = []struct{ Unit, Label, Group string }{
@@ -211,19 +218,50 @@ func (s *appServer) handleMode(w http.ResponseWriter, r *http.Request) {
 		s.cameraOn = true
 		s.mu.Unlock()
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancel()
-	args := append(append([]string{}, modeCmd[1:]...), req.Mode, "--yes", "--no-funnel")
-	out, err := exec.CommandContext(ctx, modeCmd[0], args...).CombinedOutput()
+	out, err := requestMode(r.Context(), req.Mode)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError,
-			fmt.Sprintf("switch failed: %v: %s", err, strings.TrimSpace(string(out))))
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if req.Mode == "demo" {
 		go s.initialSync()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": readMode(), "output": string(out)})
+	writeJSON(w, http.StatusOK, map[string]any{"mode": readMode(), "output": out})
+}
+
+// requestMode asks the root helper to switch and waits for its result.
+func requestMode(ctx context.Context, mode string) (string, error) {
+	id := strconv.FormatInt(time.Now().UnixNano(), 36)
+	_ = os.Remove(modeResultFile)
+	tmp := modeRequestFile + ".tmp"
+	if err := os.WriteFile(tmp, []byte(mode+" "+id+"\n"), 0o644); err != nil {
+		return "", fmt.Errorf("cannot write mode request: %w", err)
+	}
+	if err := os.Rename(tmp, modeRequestFile); err != nil {
+		return "", fmt.Errorf("cannot write mode request: %w", err)
+	}
+	deadline := time.Now().Add(modeWait)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		b, err := os.ReadFile(modeResultFile)
+		if err != nil {
+			continue
+		}
+		status, rest, _ := strings.Cut(string(b), "\n")
+		fields := strings.Fields(status)
+		if len(fields) < 2 || fields[1] != id {
+			continue // result of an older request
+		}
+		if fields[0] != "ok" {
+			return "", fmt.Errorf("switch failed: %s", strings.TrimSpace(rest))
+		}
+		return rest, nil
+	}
+	return "", fmt.Errorf("no answer from the mode switch helper within %s (is rodentcam-mode-request.path installed and active?)", modeWait)
 }
 
 // ---- Console config (Config sub-tab) ------------------------------------

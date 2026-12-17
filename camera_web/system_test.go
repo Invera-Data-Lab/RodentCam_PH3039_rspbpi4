@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/pipeline"
 )
@@ -119,5 +121,62 @@ func TestPipelineCaptureRouteRejectsTraversal(t *testing.T) {
 		if w.Code == http.StatusOK {
 			t.Errorf("%s must not be served", path)
 		}
+	}
+}
+
+func TestRequestModeWaitsForMatchingResult(t *testing.T) {
+	dir := t.TempDir()
+	modeRequestFile = filepath.Join(dir, "mode-request")
+	modeResultFile = filepath.Join(dir, "mode-result")
+	modeWait = 5 * time.Second
+
+	// Fake root helper: wait for the request, answer with an old id first,
+	// then with the right one.
+	go func() {
+		for i := 0; i < 100; i++ {
+			b, err := os.ReadFile(modeRequestFile)
+			if err == nil {
+				f := strings.Fields(string(b))
+				_ = os.WriteFile(modeResultFile, []byte("ok stale\nold output\n"), 0o644)
+				time.Sleep(200 * time.Millisecond)
+				_ = os.WriteFile(modeResultFile, []byte("ok "+f[1]+"\nSwitched to "+f[0]+"\n"), 0o644)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	out, err := requestMode(context.Background(), "demo")
+	if err != nil || !strings.Contains(out, "Switched to demo") {
+		t.Fatalf("got %q, %v", out, err)
+	}
+}
+
+func TestRequestModeReportsHelperError(t *testing.T) {
+	dir := t.TempDir()
+	modeRequestFile = filepath.Join(dir, "mode-request")
+	modeResultFile = filepath.Join(dir, "mode-result")
+	modeWait = 5 * time.Second
+	go func() {
+		for i := 0; i < 100; i++ {
+			if b, err := os.ReadFile(modeRequestFile); err == nil {
+				id := strings.Fields(string(b))[1]
+				_ = os.WriteFile(modeResultFile, []byte("error "+id+"\nunit failed\n"), 0o644)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	if _, err := requestMode(context.Background(), "monitoring"); err == nil || !strings.Contains(err.Error(), "unit failed") {
+		t.Fatalf("want helper error, got %v", err)
+	}
+}
+
+func TestRequestModeTimesOutWithoutHelper(t *testing.T) {
+	dir := t.TempDir()
+	modeRequestFile = filepath.Join(dir, "mode-request")
+	modeResultFile = filepath.Join(dir, "mode-result")
+	modeWait = 1 * time.Second
+	if _, err := requestMode(context.Background(), "demo"); err == nil || !strings.Contains(err.Error(), "no answer") {
+		t.Fatalf("want timeout error, got %v", err)
 	}
 }

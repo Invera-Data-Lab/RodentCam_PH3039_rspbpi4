@@ -1,0 +1,6 @@
+[Unit]
+Description=Apply a demo/monitoring mode switch requested by the diagnosis console
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rodentcam-mode --from-request /var/lib/rodentcam/mode-request /var/lib/rodentcam/mode-result

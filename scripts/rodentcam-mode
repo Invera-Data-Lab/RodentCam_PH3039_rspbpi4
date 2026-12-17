@@ -24,6 +24,25 @@ ALWAYS_UNITS=(rodentcam-web caddy monitoring-pipeline-webui tailscaled)
 FUNNEL_TARGET="tcp://127.0.0.1:8443"
 
 YES=0; FUNNEL=1; MODE=""
+
+# --from-request FILE: used by rodentcam-mode-request.service (root) when the
+# diagnosis console asks for a switch. FILE holds "<mode> <id>"; the outcome is
+# written to RESULT as "ok|error <id>" followed by the output.
+if [[ "${1:-}" == "--from-request" ]]; then
+  REQ="${2:?request file}"; RESULT="${3:-$(dirname "$REQ")/mode-result}"
+  read -r WANT ID < "$REQ" || true
+  rm -f "$REQ"
+  [[ "$ID" =~ ^[a-z0-9]{1,20}$ ]] || ID=x
+  case "$WANT" in demo|monitoring) ;; *) printf 'error %s\ninvalid mode request\n' "$ID" > "$RESULT"; exit 1 ;; esac
+  if OUT=$("$0" "$WANT" --yes --no-funnel 2>&1); then
+    printf 'ok %s\n%s\n' "$ID" "$OUT" > "$RESULT.tmp"
+  else
+    printf 'error %s\n%s\n' "$ID" "$OUT" > "$RESULT.tmp"
+  fi
+  chmod 644 "$RESULT.tmp"; mv "$RESULT.tmp" "$RESULT"
+  exit 0
+fi
+
 for a in "$@"; do
   case "$a" in
     --yes) YES=1 ;;
