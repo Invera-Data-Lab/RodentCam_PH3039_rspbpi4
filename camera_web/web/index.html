@@ -757,6 +757,26 @@
         </div>
 
         <section class="white-card">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="sensor-dot" id="upDot"></span>
+              <span class="card-title">UPDATES</span>
+              <span class="chip" id="upChip">—</span>
+            </div>
+            <a class="text-btn" href="https://github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/releases/tag/pi-latest" target="_blank" rel="noopener">Release notes ↗</a>
+          </div>
+          <div class="kv-grid">
+            <div class="kv-row"><span>Installed</span><strong><code id="upInstalled">—</code></strong></div>
+            <div class="kv-row"><span>Latest on GitHub</span><strong><code id="upLatest">—</code></strong></div>
+            <div class="kv-row"><span>Last result</span><strong id="upResult">—</strong></div>
+            <div class="kv-row"><span>Last check</span><strong id="upLast">—</strong></div>
+            <div class="kv-row"><span>Next check</span><strong id="upNext">—</strong></div>
+            <div class="kv-row"><span>Critical update</span><strong id="upCritical">—</strong></div>
+          </div>
+          <p class="sys-note">GitHub builds the newest <code>main</code> at most every 15 min (at once for commits marked <code>[critical]</code>); this Pi checks every 15 min and installs it, rolling back if it fails.</p>
+        </section>
+
+        <section class="white-card">
           <div class="card-head"><div class="card-title-wrap"><span class="card-title">LATEST CAPTURES</span><span class="chip" id="sysCapCount">0</span></div></div>
           <div class="sys-captures" id="sysCaptures"><p class="empty-note">No captures yet. Rodent-client saves images here when it sees motion in monitoring mode.</p></div>
         </section>

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Self-update for a RodentCam Pi. Run by rodentcam-update.timer (at boot and
+# every 15 min) or by hand:
+#
+#   sudo rodentcam-update            install the latest release if it is new
+#   sudo rodentcam-update --force    reinstall the latest release
+#   sudo rodentcam-update --file X   install a local bundle (no download)
+#   rodentcam-update --check         only report installed vs. latest version
+#
+# Releases are built by GitHub Actions on every push to main (see
+# .github/workflows/pi-release.yml) and published under the rolling tag in
+# /etc/rodentcam/update.conf. The bundle's SHA-256 is checked before install;
+# install.sh rolls back to the previous console binary if it does not start.
+set -euo pipefail
+
+CONF=/etc/rodentcam/update.conf
+REPO="Invera-Data-Lab/RodentCam_PH3039_rspbpi4"
+TAG="pi-latest"
+ENABLED=1
+# shellcheck disable=SC1090
+[[ -f "$CONF" ]] && . "$CONF"
+VERSION_FILE=/etc/rodentcam/version
+STATUS_FILE=/var/lib/rodentcam/update-status.json
+BASE="https://github.com/$REPO/releases/download/$TAG"
+ASSET="rodentcam-pi-arm64.tar.gz"
+
+FORCE=0; FILE=""; CHECK=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --force) FORCE=1 ;;
+    --check) CHECK=1 ;;
+    --file) FILE="${2:?bundle path}"; shift ;;
+    *) echo "Usage: rodentcam-update [--force|--check|--file BUNDLE]" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+# A damaged version file (e.g. zero-filled after a power cut) counts as "none".
+read_version() { local v; v="$(tr -cd 'a-z0-9-' < "$VERSION_FILE" 2>/dev/null || true)"; echo "${v:-none}"; }
+installed="$(read_version)"
+fetch() { curl -fsSL --retry 3 --retry-delay 5 --max-time 300 "$@"; }
+
+# Status for the console's Updates card (best effort, root only).
+status() { # result latest critical message
+  [[ $EUID -eq 0 ]] || return 0
+  local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$(dirname "$STATUS_FILE")"
+  python3 - "$STATUS_FILE" "$now" "$(read_version)" "$1" "$2" "$3" "$4" <<'PY' || true
+import json, os, sys
+path, now, installed, result, latest, critical, msg = sys.argv[1:8]
+json.dump({"checkedAt": now, "installed": installed, "latest": latest, "critical": critical == "1",
+           "result": result, "message": msg}, open(path + ".tmp", "w"))
+os.chmod(path + ".tmp", 0o644)
+os.replace(path + ".tmp", path)
+PY
+}
+
+if [[ $CHECK -eq 1 ]]; then
+  latest="$(fetch "$BASE/VERSION" 2>/dev/null || echo unreachable)"
+  echo "installed: $installed"; echo "latest:    $latest ($BASE)"
+  exit 0
+fi
+[[ $EUID -eq 0 ]] || { echo "Run with sudo." >&2; exit 1; }
+if [[ "$ENABLED" != 1 && -z "$FILE" && $FORCE -eq 0 ]]; then
+  echo "Automatic updates disabled in $CONF"; exit 0
+fi
+
+exec 9>/run/rodentcam-update.lock
+flock -n 9 || { echo "Another update is running."; exit 0; }
+
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+if [[ -n "$FILE" ]]; then
+  cp "$FILE" "$WORK/$ASSET"
+else
+  latest="$(fetch "$BASE/VERSION")" || { echo "Cannot reach $BASE (offline?)"; status offline "" 0 "cannot reach GitHub"; exit 0; }
+  latest="$(echo "$latest" | tr -cd 'a-z0-9-')"
+  critical="$(fetch "$BASE/CRITICAL" 2>/dev/null | tr -cd '01' || true)"; critical="${critical:-0}"
+  if [[ "$latest" == "$installed" && $FORCE -eq 0 ]]; then
+    echo "Up to date ($installed)."; status up-to-date "$latest" "$critical" "up to date"; exit 0
+  fi
+  echo "Updating $installed -> $latest$([[ $critical == 1 ]] && echo ' (critical)')"
+  status installing "$latest" "$critical" "installing"
+  fetch -o "$WORK/$ASSET" "$BASE/$ASSET"
+  fetch -o "$WORK/$ASSET.sha256" "$BASE/$ASSET.sha256"
+  want="$(tr -cd 'a-f0-9' < "$WORK/$ASSET.sha256")"
+  got="$(sha256sum "$WORK/$ASSET" | awk '{print $1}')"
+  [[ -n "$want" && "$want" == "$got" ]] || { echo "Checksum mismatch: refusing to install." >&2; status failed "$latest" "$critical" "checksum mismatch"; exit 1; }
+fi
+
+tar -C "$WORK" -xzf "$WORK/$ASSET"
+[[ -x "$WORK/rodentcam-pi/install.sh" ]] || { echo "Bundle has no install.sh" >&2; status failed "${latest:-local}" 0 "bundle has no install.sh"; exit 1; }
+latest="${latest:-$(cat "$WORK/rodentcam-pi/VERSION")}"
+critical="${critical:-$(cat "$WORK/rodentcam-pi/CRITICAL" 2>/dev/null || echo 0)}"
+if "$WORK/rodentcam-pi/install.sh" "$WORK/rodentcam-pi"; then
+  status installed "$latest" "$critical" "installed"
+else
+  status failed "$latest" "$critical" "install failed; previous version restored"
+  exit 1
+fi

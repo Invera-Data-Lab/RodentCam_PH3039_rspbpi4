@@ -1,0 +1,126 @@
+# Raspberry Pi release pipeline.
+#
+# - Pull requests: vet + test + build the bundle (nothing published).
+# - Every 15 min (schedule): if main moved since the last release, build the
+#   newest main once and publish it as the rolling "pi-latest" release. Pushes
+#   in between are batched: the newest main already contains them all.
+# - Push to main with "[critical]" or "[urgent]" in a commit message: build and
+#   publish right away instead of waiting for the next 15-min slot. The release
+#   is marked critical.
+# - workflow_dispatch: build and publish now.
+#
+# Each Pi runs rodentcam-update 90 s after boot and every 15 min and installs
+# pi-latest when it is newer than what it has.
+name: Pi release
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pi-release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  # Cheap check (API calls only, no checkout): is there anything to release?
+  decide:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      critical: ${{ steps.check.outputs.critical }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          main_sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          last_sha=$(gh api "repos/$REPO/commits/pi-latest" --jq .sha 2>/dev/null || echo none)
+          echo "sha=$main_sha" >> "$GITHUB_OUTPUT"
+          if [ "$main_sha" = "$last_sha" ]; then
+            echo "pi-latest is already at main ($main_sha); nothing to do."
+            echo "build=false" >> "$GITHUB_OUTPUT"; echo "critical=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Pending commit messages since the last release.
+          if [ "$last_sha" = none ]; then
+            msgs=$(gh api "repos/$REPO/commits?sha=main&per_page=50" --jq '.[].commit.message')
+          else
+            msgs=$(gh api "repos/$REPO/compare/$last_sha...$main_sha" --jq '.commits[].commit.message')
+          fi
+          critical=false
+          if echo "$msgs" | grep -qiE '\[(critical|urgent)\]'; then critical=true; fi
+          echo "critical=$critical" >> "$GITHUB_OUTPUT"
+          case "$EVENT" in
+            schedule|workflow_dispatch) build=true ;;
+            push) build=$critical ;;   # non-critical pushes wait for the 15-min slot
+            *) build=false ;;
+          esac
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT main=$main_sha last=$last_sha critical=$critical build=$build"
+
+  build:
+    needs: [decide]
+    # PRs: always test+build. Otherwise only when decide says so.
+    if: always() && (github.event_name == 'pull_request' || needs.decide.outputs.build == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || needs.decide.outputs.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: camera_web/go.mod
+          cache: false # no third-party Go modules
+
+      - name: Vet and test
+        working-directory: camera_web
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build Pi bundle
+        env:
+          RODENTCAM_VERSION: ${{ github.event_name == 'pull_request' && github.sha || needs.decide.outputs.sha }}
+          RODENTCAM_CRITICAL: ${{ needs.decide.outputs.critical == 'true' && '1' || '0' }}
+        run: scripts/package-pi.sh dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rodentcam-pi-arm64
+          path: dist/
+
+      - name: Publish pi-latest release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.decide.outputs.sha }}
+          CRITICAL: ${{ needs.decide.outputs.critical }}
+        run: |
+          prev=$(git rev-parse -q --verify 'refs/tags/pi-latest^{commit}' || true)
+          {
+            echo "Rolling build for the RodentCam Raspberry Pi units, installed automatically by rodentcam-update."
+            echo
+            echo "- Commit: \`${SHA::12}\`"
+            echo "- Critical: $CRITICAL"
+            echo
+            echo "Changes since the previous release:"
+            if [ -n "$prev" ]; then git log --format='- %s (%h)' "$prev..$SHA"; else git log -20 --format='- %s (%h)' "$SHA"; fi
+          } > notes.md
+          git tag -f pi-latest "$SHA"
+          git push -f origin pi-latest
+          gh release view pi-latest >/dev/null 2>&1 || \
+            gh release create pi-latest --prerelease --title "Pi latest" --notes-file notes.md
+          gh release upload pi-latest dist/* --clobber
+          gh release edit pi-latest --notes-file notes.md

@@ -354,6 +354,38 @@ Anyone with the link can reach the sign-in page, and a signed-in user can watch 
 
 ---
 
+## Automatic Updates (push → Pi updates itself)
+
+Releases are built by [`.github/workflows/pi-release.yml`](.github/workflows/pi-release.yml) with `scripts/package-pi.sh` (console binary, mode switch, systemd units, AudioMoth udev rule, updater), batched to save build time:
+
+- **Every 15 min** GitHub checks whether `main` moved since the last release. If it did, it builds the **newest `main` once** (it already contains every queued change) and publishes it as the rolling **`pi-latest`** release; if not, it stops after a couple of API calls.
+- **Critical fixes**: put `[critical]` (or `[urgent]`) in a commit message and the push is built and published **right away**; the release is marked critical.
+- **Pull requests** run the same tests and build, without publishing.
+
+Each Pi runs `rodentcam-update` **90 s after boot and every 15 min**: if `pi-latest` is newer than `/etc/rodentcam/version`, it downloads the bundle, checks its SHA-256, installs it and restarts the console. If the new console does not answer within ~30 s, the previous binary is restored. The current mode and public-link setting are kept. The console's **System → Dashboard → Updates** card shows the installed and latest version, the last result and the next check.
+
+```bash
+rodentcam-update --check          # installed vs. latest version
+sudo rodentcam-update             # update now
+sudo rodentcam-update --force     # reinstall the latest
+journalctl -u rodentcam-update -n 30
+```
+
+**First install on a unit** (once; afterwards it updates itself): build the bundle and install it from your computer:
+```bash
+scripts/package-pi.sh dist
+scp dist/rodentcam-pi-arm64.tar.gz sentinel@<pi>:/tmp/
+ssh -t sentinel@<pi> 'tar -xzf /tmp/rodentcam-pi-arm64.tar.gz -C /tmp && sudo /tmp/rodentcam-pi/bin/rodentcam-update --file /tmp/rodentcam-pi-arm64.tar.gz'
+```
+
+The bundle also turns on the Pi's **hardware watchdog** (a frozen system is rebooted after ~15 s; a hung shutdown is forced after 2 min) and **persistent logs** (`journalctl -b -1` shows the boot before a crash; capped at 200 MB). There is deliberately no "reboot when offline" rule, because field units run without internet.
+
+To pause automatic updates on a unit: `echo ENABLED=0 | sudo tee /etc/rodentcam/update.conf`.
+
+Anyone who can push to `main` can change what runs on the Pis, so keep `main` protected and changes reviewed.
+
+---
+
 ## Quick Troubleshooting
 
 | Problem | Fix |
