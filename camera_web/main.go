@@ -42,6 +42,7 @@ type appServer struct {
 	gsmMon       *gsm.Monitor
 	audioMon     *audiomoth.Monitor
 	pipe         *pipeline.Client
+	health       *sysinfo.Sampler
 
 	consoleCfgFile string
 	effective      map[string]any
@@ -138,6 +139,10 @@ func main() {
 	audioMon := audiomoth.NewMonitor(audioDir)
 	audioMon.Start(4*time.Second, stopBg)
 
+	// Pi health for the System tab: every 5 s, 15 min of history.
+	health := sysinfo.NewSampler(180, [2]string{"System (SD card)", "/"}, [2]string{"Console data", *dataDir}, [2]string{"Rodent-client", *pipelineDir})
+	health.Start(5*time.Second, stopBg)
+
 	srv := &appServer{
 		cameraOn:       *startOn,
 		settings:       cfg,
@@ -149,6 +154,7 @@ func main() {
 		gsmMon:         gsmMon,
 		audioMon:       audioMon,
 		pipe:           pipe,
+		health:         health,
 		consoleCfgFile: consoleCfgFile,
 		effective: map[string]any{
 			"simNumber": *simNumber, "gsmDevice": *gsmDev, "i2cBus": *i2cBus,
@@ -231,6 +237,7 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 			s.serveIndex(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		http.StripPrefix("/diagnosis/", staticHandler).ServeHTTP(w, r)
 	})
 
@@ -247,6 +254,7 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/audiomoth/files/", s.handleAudioMothFile)
 	mux.HandleFunc("/api/camera/power", s.handlePower)
 	mux.HandleFunc("/api/system", s.handleSystem)
+	mux.HandleFunc("/api/metrics", s.handleMetrics)
 	mux.HandleFunc("/api/pipeline/captures/", s.handlePipelineCapture)
 	mux.HandleFunc("/api/logs", s.handleLogs)
 	mux.HandleFunc("/api/mode", s.handleMode)
@@ -266,6 +274,8 @@ func (s *appServer) serveIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Revalidate every time so a new deployment shows up without a hard refresh.
+	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(data)
 }
 

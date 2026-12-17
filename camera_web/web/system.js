@@ -41,7 +41,7 @@
     b.addEventListener("click", () => setTimeout(refreshActive, 0)));
 
   function refreshActive() {
-    if (activeSub === "dashboard") loadSystem();
+    if (activeSub === "dashboard") { loadSystem(); loadMetrics(); }
     else if (activeSub === "logs") loadLogs();
     else if (activeSub === "config") loadConfig();
   }
@@ -293,11 +293,143 @@
   });
   $("btnCfgReload").addEventListener("click", loadConfig);
 
+  // ---- Raspberry Pi health ---------------------------------------------------
+  const fmtGB = (b) => (b / 1024 ** 3).toFixed(b >= 10 * 1024 ** 3 ? 0 : 1);
+  const fmtUptime = (sec) => {
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+  };
+  // Status with a word, never colour alone.
+  const level = (v, warn, crit) => (v >= crit ? "err" : v >= warn ? "warn" : "ok");
+  function setSub(el, cls, msg) { el.className = `kpi-sub ${cls || ""}`; el.textContent = msg; }
+  function setVal(el, num, unit) {
+    el.replaceChildren(document.createTextNode(num));
+    const sm = document.createElement("small"); sm.textContent = unit; el.appendChild(sm);
+  }
+
+  function renderHealth(cur) {
+    const cpu = cur.cpuPercent, temp = cur.cpuTempC;
+    setVal($("hlCpu"), cpu == null ? "--" : cpu.toFixed(0), "%");
+    if (cpu != null) setSub($("hlCpuSub"), level(cpu, 70, 90), `${cur.cores} cores · ${cpu >= 90 ? "very busy" : cpu >= 70 ? "busy" : "normal"}`);
+
+    setVal($("hlTemp"), temp == null ? "--" : temp.toFixed(1), "°C");
+    if (temp != null) {
+      const lv = level(temp, 70, 80);
+      setSub($("hlTempSub"), lv, lv === "err" ? "hot: Pi slows down at 80 °C" : lv === "warn" ? "warm: check airflow" : "normal");
+    }
+
+    setVal($("hlFreq"), cur.cpuFreqMHz == null ? "--" : cur.cpuFreqMHz.toFixed(0), "MHz");
+    if (cur.cpuMaxMHz) setSub($("hlFreqSub"), "", `max ${cur.cpuMaxMHz.toFixed(0)} MHz · scales with load`);
+
+    const memPct = cur.memTotalBytes ? (cur.memUsedBytes / cur.memTotalBytes) * 100 : null;
+    setVal($("hlMem"), memPct == null ? "--" : memPct.toFixed(0), "%");
+    if (memPct != null) setSub($("hlMemSub"), level(memPct, 80, 92), `${fmtGB(cur.memUsedBytes)} of ${fmtGB(cur.memTotalBytes)} GB used`);
+
+    text($("hlLoad"), `${cur.load1.toFixed(2)} / ${cur.load5.toFixed(2)} / ${cur.load15.toFixed(2)}`);
+    setSub($("hlLoadSub"), level(cur.load1 / Math.max(cur.cores, 1), 1, 2), `${cur.cores} cores = full at ${cur.cores.toFixed(1)}`);
+
+    text($("hlUptime"), fmtUptime(cur.uptimeSec));
+    setSub($("hlSwap"), "", cur.swapTotalBytes ? `swap ${fmtGB(cur.swapUsedBytes)} of ${fmtGB(cur.swapTotalBytes)} GB` : "no swap");
+
+    // Power / throttling (firmware flags)
+    const t = cur.throttled, chip = $("hlPower"), dot = $("hlDot");
+    if (!t) { chip.textContent = "POWER: UNKNOWN"; chip.className = "chip"; dot.className = "sensor-dot"; }
+    else if (t.underVoltageNow || t.throttledNow) {
+      chip.textContent = t.underVoltageNow ? "UNDER-VOLTAGE NOW" : "THROTTLED NOW"; chip.className = "chip err-chip"; dot.className = "sensor-dot err";
+    } else if (t.underVoltageOccurred || t.throttledOccurred || t.softTempLimitOccurred) {
+      chip.textContent = "POWER OK · ISSUE SINCE BOOT"; chip.className = "chip warn"; dot.className = "sensor-dot warn";
+    } else { chip.textContent = `POWER OK (${t.raw})`; chip.className = "chip ok"; dot.className = "sensor-dot ok"; }
+    chip.title = t ? `get_throttled=${t.raw}` : "";
+
+    text($("hlUpdated"), `updated ${new Date(cur.time).toLocaleTimeString()}`);
+
+    // Storage bars
+    const box = $("hlDisks");
+    box.replaceChildren();
+    for (const d of cur.disks || []) {
+      const pct = d.totalBytes ? (d.usedBytes / d.totalBytes) * 100 : 0;
+      const lv = level(pct, 80, 90);
+      const row = document.createElement("div"); row.className = "hl-disk-row";
+      const name = document.createElement("div"); name.textContent = d.label;
+      const small = document.createElement("small"); small.textContent = d.path; name.appendChild(small);
+      const bar = document.createElement("div"); bar.className = `hl-bar ${lv === "ok" ? "" : lv}`;
+      bar.setAttribute("role", "meter"); bar.setAttribute("aria-valuenow", pct.toFixed(0));
+      bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100"); bar.setAttribute("aria-label", `${d.label} used`);
+      const fill = document.createElement("span"); fill.style.width = `${Math.min(100, pct).toFixed(1)}%`; bar.appendChild(fill);
+      const val = document.createElement("div"); val.className = "hl-disk-val";
+      val.textContent = `${pct.toFixed(0)}% · ${fmtGB(d.freeBytes)} GB free `;
+      const of = document.createElement("small"); of.textContent = `of ${fmtGB(d.totalBytes)} GB${lv === "err" ? " · almost full" : lv === "warn" ? " · getting full" : ""}`;
+      val.appendChild(of);
+      row.append(name, bar, val);
+      box.appendChild(row);
+    }
+  }
+
+  // One small single-series trend line per metric, fixed y-range so the
+  // shape is comparable over time; crosshair + tooltip on hover.
+  const NS = "http://www.w3.org/2000/svg";
+  let healthHistory = [];
+  function drawTrend(fig, points, key) {
+    const svg = fig.querySelector("svg");
+    const W = 300, H = 64, lo = +fig.dataset.min, hi = +fig.dataset.max, unit = fig.dataset.unit;
+    svg.replaceChildren();
+    for (const g of [0, 0.5, 1]) {
+      const l = document.createElementNS(NS, "line");
+      l.setAttribute("class", "hl-grid"); l.setAttribute("x1", 0); l.setAttribute("x2", W);
+      l.setAttribute("y1", (H * g).toFixed(1)); l.setAttribute("y2", (H * g).toFixed(1));
+      svg.appendChild(l);
+    }
+    const pts = points.filter((p) => typeof p[key] === "number");
+    if (pts.length < 2) return;
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t, span = Math.max(t1 - t0, 1);
+    const x = (p) => ((p.t - t0) / span) * W;
+    const y = (v) => H - ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * H;
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p).toFixed(1)},${y(p[key]).toFixed(1)}`).join("");
+    const area = document.createElementNS(NS, "path");
+    area.setAttribute("class", "hl-area"); area.setAttribute("d", `${d}L${W},${H}L0,${H}Z`);
+    const line = document.createElementNS(NS, "path");
+    line.setAttribute("class", "hl-line"); line.setAttribute("d", d);
+    const cross = document.createElementNS(NS, "line");
+    cross.setAttribute("class", "hl-cross"); cross.setAttribute("y1", 0); cross.setAttribute("y2", H); cross.style.display = "none";
+    svg.append(area, line, cross);
+
+    const tip = fig.querySelector(".hl-tip");
+    svg.onmousemove = (e) => {
+      const r = svg.getBoundingClientRect();
+      const fx = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1);
+      const target = t0 + fx * span;
+      let best = pts[0];
+      for (const p of pts) if (Math.abs(p.t - target) < Math.abs(best.t - target)) best = p;
+      const bx = x(best);
+      cross.setAttribute("x1", bx); cross.setAttribute("x2", bx); cross.style.display = "";
+      tip.textContent = `${best[key].toFixed(1)} ${unit} · ${new Date(best.t).toLocaleTimeString()}`;
+      tip.style.left = `${12 + (bx / W) * r.width}px`;
+      tip.classList.remove("hidden");
+    };
+    svg.onmouseleave = () => { cross.style.display = "none"; tip.classList.add("hidden"); };
+  }
+
+  async function loadMetrics() {
+    try {
+      const res = await fetch("/api/metrics");
+      if (!res.ok) return;
+      const d = await res.json();
+      renderHealth(d.current);
+      healthHistory = d.history || [];
+      const last = healthHistory[healthHistory.length - 1] || {};
+      text($("hlCpuNow"), typeof last.cpu === "number" ? `${last.cpu.toFixed(0)} %` : "—");
+      text($("hlTempNow"), typeof last.temp === "number" ? `${last.temp.toFixed(1)} °C` : "—");
+      text($("hlMemNow"), typeof last.mem === "number" ? `${last.mem.toFixed(0)} %` : "—");
+      view.querySelectorAll(".hl-chart").forEach((fig) => drawTrend(fig, healthHistory, fig.dataset.metric));
+    } catch { /* offline */ }
+  }
+
   // ---- polling --------------------------------------------------------------
   setInterval(() => {
     if (!isVisible()) return;
-    if (activeSub === "dashboard") loadSystem();
+    if (activeSub === "dashboard") { loadSystem(); loadMetrics(); }
     else if (activeSub === "logs" && $("logAuto").checked) loadLogs();
   }, 5000);
   loadSystem();
+  loadMetrics();
 })();

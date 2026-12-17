@@ -378,3 +378,17 @@ func (s *appServer) handleConsoleConfig(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
+
+// GET /api/metrics: latest Pi health reading + 15 min of history.
+func (s *appServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.health == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "metrics not available")
+		return
+	}
+	cur, hist := s.health.Snapshot()
+	writeJSON(w, http.StatusOK, map[string]any{"current": cur, "history": hist, "intervalSec": 5})
+}

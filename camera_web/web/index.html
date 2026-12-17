@@ -694,6 +694,44 @@
           </p>
         </section>
 
+        <section class="white-card">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="sensor-dot" id="hlDot"></span>
+              <span class="card-title">RASPBERRY PI HEALTH</span>
+              <span class="chip" id="hlPower">—</span>
+            </div>
+            <span class="kpi-sub" id="hlUpdated">—</span>
+          </div>
+          <div class="hl-tiles">
+            <div class="kpi-box"><span class="kpi-label">CPU USAGE</span><span class="kpi-value" id="hlCpu">--<small>%</small></span><span class="kpi-sub" id="hlCpuSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">CPU TEMPERATURE</span><span class="kpi-value" id="hlTemp">--<small>°C</small></span><span class="kpi-sub" id="hlTempSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">CPU SPEED</span><span class="kpi-value" id="hlFreq">--<small>MHz</small></span><span class="kpi-sub" id="hlFreqSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">MEMORY</span><span class="kpi-value" id="hlMem">--<small>%</small></span><span class="kpi-sub" id="hlMemSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">LOAD (1 / 5 / 15 MIN)</span><span class="kpi-value small-val" id="hlLoad">—</span><span class="kpi-sub" id="hlLoadSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">UPTIME</span><span class="kpi-value small-val" id="hlUptime">—</span><span class="kpi-sub" id="hlSwap">—</span></div>
+          </div>
+          <div class="hl-charts">
+            <figure class="hl-chart" data-metric="cpu" data-unit="%" data-min="0" data-max="100">
+              <figcaption><span>CPU usage</span><span class="hl-now" id="hlCpuNow">—</span></figcaption>
+              <svg class="hl-svg" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="CPU usage, last 15 minutes"></svg>
+              <div class="hl-tip hidden"></div>
+            </figure>
+            <figure class="hl-chart" data-metric="temp" data-unit="°C" data-min="30" data-max="90">
+              <figcaption><span>CPU temperature</span><span class="hl-now" id="hlTempNow">—</span></figcaption>
+              <svg class="hl-svg" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="CPU temperature, last 15 minutes"></svg>
+              <div class="hl-tip hidden"></div>
+            </figure>
+            <figure class="hl-chart" data-metric="mem" data-unit="%" data-min="0" data-max="100">
+              <figcaption><span>Memory used</span><span class="hl-now" id="hlMemNow">—</span></figcaption>
+              <svg class="hl-svg" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="Memory used, last 15 minutes"></svg>
+              <div class="hl-tip hidden"></div>
+            </figure>
+          </div>
+          <p class="sys-note hl-range">Last 15 minutes, every 5 s. Hover a chart for exact values.</p>
+          <div class="hl-disks" id="hlDisks"></div>
+        </section>
+
         <div class="sys-grid">
           <section class="white-card">
             <div class="card-head"><div class="card-title-wrap"><span class="card-title">SERVICES</span></div></div>
