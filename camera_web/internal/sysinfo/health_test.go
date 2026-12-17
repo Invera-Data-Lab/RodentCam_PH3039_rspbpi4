@@ -69,3 +69,12 @@ func TestSamplerKeepsBoundedHistory(t *testing.T) {
 		t.Fatalf("expected cores and a disk reading: %+v", h)
 	}
 }
+
+func TestParseUptimeUsesFirstField(t *testing.T) {
+	if got := parseUptime([]byte("1834.52 7011.30\n")); got != 1834.52 {
+		t.Fatalf("want 1834.52, got %v", got)
+	}
+	if parseUptime([]byte("")) != 0 {
+		t.Fatal("empty input must give 0")
+	}
+}

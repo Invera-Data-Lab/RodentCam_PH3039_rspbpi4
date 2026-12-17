@@ -145,6 +145,16 @@ func parseMeminfo(b []byte) (memTotal, memAvail, swapTotal, swapFree uint64) {
 	return
 }
 
+// parseUptime reads the first field of /proc/uptime ("12345.67 45678.90").
+func parseUptime(b []byte) float64 {
+	f := strings.Fields(string(b))
+	if len(f) == 0 {
+		return 0
+	}
+	v, _ := strconv.ParseFloat(f[0], 64)
+	return v
+}
+
 func parseLoadavg(b []byte) (l1, l5, l15 float64) {
 	f := strings.Fields(string(b))
 	if len(f) >= 3 {
@@ -273,8 +283,8 @@ func (s *Sampler) sample() {
 			h.SwapUsed = st - sf
 		}
 	}
-	if up := readFloat("/proc/uptime", 1); up != nil {
-		h.UptimeSec = *up
+	if bu, err := os.ReadFile("/proc/uptime"); err == nil {
+		h.UptimeSec = parseUptime(bu)
 	}
 	seen := map[uint64]bool{}
 	for _, d := range s.disks {
