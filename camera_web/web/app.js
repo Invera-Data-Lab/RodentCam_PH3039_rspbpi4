@@ -9,6 +9,7 @@
   const navDotCam = document.getElementById("navDotCam");
   const navDotSensor = document.getElementById("navDotSensor");
   const navDotGsm = document.getElementById("navDotGsm");
+  const navDotAudio = document.getElementById("navDotAudio");
 
   // Camera viewfinder & controls
   const video = document.getElementById("video");
@@ -107,6 +108,32 @@
   const btnSmsSend = document.getElementById("btnSmsSend");
   const smsHistory = document.getElementById("smsHistory");
 
+  // AudioMoth elements
+  const amDot = document.getElementById("amDot");
+  const amModeChip = document.getElementById("amModeChip");
+  const amErrorBanner = document.getElementById("amErrorBanner");
+  const amFwVer = document.getElementById("amFwVer");
+  const amFwDesc = document.getElementById("amFwDesc");
+  const amBattery = document.getElementById("amBattery");
+  const amUsbId = document.getElementById("amUsbId");
+  const amTime = document.getElementById("amTime");
+  const amDrift = document.getElementById("amDrift");
+  const amUid = document.getElementById("amUid");
+  const amHidDev = document.getElementById("amHidDev");
+  const amAlsa = document.getElementById("amAlsa");
+  const amProduct = document.getElementById("amProduct");
+  const amUpdated = document.getElementById("amUpdated");
+  const btnAmSyncTime = document.getElementById("btnAmSyncTime");
+  const btnAmRefresh = document.getElementById("btnAmRefresh");
+  const amMicChip = document.getElementById("amMicChip");
+  const amMicHint = document.getElementById("amMicHint");
+  const btnAmRecord = document.getElementById("btnAmRecord");
+  const amWaveWrap = document.getElementById("amWaveWrap");
+  const amWaveBars = document.getElementById("amWaveBars");
+  const amWaveStats = document.getElementById("amWaveStats");
+  const amWavDownload = document.getElementById("amWavDownload");
+  const amAudioPlayer = document.getElementById("amAudioPlayer");
+
   const toastEl = document.getElementById("toast");
 
   let pc = null;
@@ -179,6 +206,7 @@
       if (gpsMap) setTimeout(() => gpsMap.invalidateSize(), 0);
       pollGSM();
     }
+    if (name === "audiomoth") pollAudioMoth();
   }
 
   document.querySelectorAll(".nav-pill").forEach((btn) => {
@@ -896,6 +924,142 @@
   });
 
   // =========================================================================
+  // VIEW 4: AUDIOMOTH 1.2.0 ACOUSTIC / ULTRASONIC LOGGER
+  // =========================================================================
+  function renderAudioMoth(a) {
+    if (!a) return;
+    amModeChip.textContent = (a.mode || "OFFLINE").toUpperCase();
+    amModeChip.className = `chip ${a.connected ? "ok" : "warn"}`;
+
+    if (a.error) {
+      amErrorBanner.textContent = a.error;
+      amErrorBanner.classList.remove("hidden");
+    } else {
+      amErrorBanner.classList.add("hidden");
+    }
+
+    if (a.connected && !a.error) {
+      amDot.className = "sensor-dot ok";
+      navDotAudio.className = "nav-dot ok";
+    } else if (a.connected) {
+      amDot.className = "sensor-dot warn";
+      navDotAudio.className = "nav-dot warn";
+    } else {
+      amDot.className = "sensor-dot err";
+      navDotAudio.className = "nav-dot warn";
+    }
+
+    amFwVer.textContent = a.firmwareVersion ? `v${a.firmwareVersion}` : (a.connected ? "Detected" : "—");
+    amFwDesc.textContent = a.firmwareDesc || (a.connected ? a.mode : "Not connected");
+    amBattery.textContent = a.batteryState || "—";
+    amUsbId.textContent = a.usbId ? `USB ${a.usbId}` : "USB 16d0:06f3";
+    amTime.textContent = a.deviceTimeUtc || "—";
+    if (typeof a.clockDriftSec === "number") {
+      const sign = a.clockDriftSec >= 0 ? "+" : "";
+      amDrift.textContent = Math.abs(a.clockDriftSec) <= 2 ? "Synced with Pi" : `Drift: ${sign}${a.clockDriftSec} s`;
+    } else {
+      amDrift.textContent = "Drift: —";
+    }
+
+    amUid.textContent = a.uid || "—";
+    amHidDev.textContent = a.hidDevice || "—";
+    amProduct.textContent = a.product || "—";
+    amUpdated.textContent = a.updatedAt ? new Date(a.updatedAt).toLocaleTimeString() : "—";
+    btnAmSyncTime.disabled = !a.hidDevice;
+
+    if (a.alsaAvailable) {
+      amAlsa.textContent = a.alsaCard || "Available";
+      amMicChip.textContent = "USB MIC READY";
+      amMicChip.className = "chip ok";
+      btnAmRecord.disabled = false;
+      amMicHint.textContent = "AudioMoth USB Microphone mode detected! Click 'Record 4s Sample' to capture live audio, inspect signal levels, and play it back.";
+    } else {
+      amAlsa.textContent = "Not active (HID mode)";
+      amMicChip.textContent = a.connected ? "HID LOGGER MODE" : "OFFLINE";
+      amMicChip.className = "chip";
+      btnAmRecord.disabled = true;
+    }
+  }
+
+  async function pollAudioMoth() {
+    try {
+      const res = await fetch("/api/audiomoth");
+      if (!res.ok) return;
+      renderAudioMoth(await res.json());
+    } catch {
+      amDot.className = "sensor-dot err";
+    }
+  }
+
+  btnAmRefresh.addEventListener("click", async () => {
+    btnAmRefresh.disabled = true;
+    btnAmRefresh.textContent = "Scanning...";
+    try {
+      const res = await fetch("/api/audiomoth/refresh", { method: "POST" });
+      if (res.ok) {
+        renderAudioMoth(await res.json());
+        toast("AudioMoth status refreshed");
+      }
+    } catch {
+      toast("Refresh failed", true);
+    } finally {
+      btnAmRefresh.disabled = false;
+      btnAmRefresh.textContent = "Refresh";
+    }
+  });
+
+  btnAmSyncTime.addEventListener("click", async () => {
+    btnAmSyncTime.disabled = true;
+    btnAmSyncTime.textContent = "Syncing...";
+    try {
+      const res = await fetch("/api/audiomoth/sync-time", { method: "POST" });
+      const data = await res.json();
+      if (data.status) renderAudioMoth(data.status);
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      toast("AudioMoth clock synced (LED blinked!)");
+    } catch (err) {
+      toast(`Clock sync failed: ${err.message}`, true);
+    } finally {
+      btnAmSyncTime.textContent = "Sync Clock & Blink LED";
+      btnAmSyncTime.disabled = false;
+    }
+  });
+
+  btnAmRecord.addEventListener("click", async () => {
+    btnAmRecord.disabled = true;
+    btnAmRecord.textContent = "Recording 4s...";
+    try {
+      const res = await fetch("/api/audiomoth/record", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ durationSec: 4 }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      amWaveWrap.classList.remove("hidden");
+      amWaveBars.innerHTML = "";
+      for (const v of data.waveform || []) {
+        const bar = document.createElement("span");
+        bar.className = "wave-bar";
+        bar.style.height = `${Math.max(8, Math.round(v * 100))}%`;
+        amWaveBars.appendChild(bar);
+      }
+      amWaveStats.textContent = `${data.sampleRate / 1000} kHz • Peak ${data.peakDbfs} dBFS • RMS ${data.rmsDbfs} dBFS`;
+      const url = `/api/audiomoth/files/${encodeURIComponent(data.fileName)}`;
+      amAudioPlayer.src = url;
+      amWavDownload.href = url;
+      amWavDownload.download = data.fileName;
+      toast("Audio sample captured!");
+    } catch (err) {
+      toast(`Capture failed: ${err.message}`, true);
+    } finally {
+      btnAmRecord.textContent = "Record 4s Sample";
+      btnAmRecord.disabled = false;
+    }
+  });
+
+  // =========================================================================
   // GLOBAL STATUS POLLER & BOOT
   // =========================================================================
   async function pollStatus() {
@@ -935,6 +1099,9 @@
       if (data.gsm) {
         navDotGsm.className = data.gsm.connected && data.gsm.registered ? "nav-dot ok" : "nav-dot warn";
       }
+      if (data.audiomoth) {
+        navDotAudio.className = data.audiomoth.connected && !data.audiomoth.error ? "nav-dot ok" : "nav-dot warn";
+      }
 
       if (data.cameraEnabled && !pc && data.stream.ready) {
         startWebRTC();
@@ -955,7 +1122,9 @@
   });
   pollSensor();
   pollGSM();
+  pollAudioMoth();
   setInterval(pollStatus, 4000);
   setInterval(pollSensor, 2000);
   setInterval(pollGSM, 6000);
+  setInterval(pollAudioMoth, 5000);
 })();

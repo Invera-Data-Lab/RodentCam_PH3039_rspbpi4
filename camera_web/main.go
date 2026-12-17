@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/audiomoth"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/camera"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/gsm"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sensor"
@@ -32,9 +33,11 @@ type appServer struct {
 	settings     camera.Settings
 	settingsFile string
 	recordDir    string
+	audioDir     string
 	mtx          *camera.MediaMTXClient
 	sensorMon    *sensor.Monitor
 	gsmMon       *gsm.Monitor
+	audioMon     *audiomoth.Monitor
 }
 
 type statusResponse struct {
@@ -44,6 +47,7 @@ type statusResponse struct {
 	System        sysinfo.Metrics    `json:"system"`
 	Sensor        sensor.Status      `json:"sensor"`
 	GSM           gsm.Status         `json:"gsm"`
+	AudioMoth     audiomoth.Status   `json:"audiomoth"`
 }
 
 type recordingItem struct {
@@ -67,8 +71,12 @@ func main() {
 
 	settingsFile := filepath.Join(*dataDir, "settings.json")
 	recordDir := filepath.Join(*dataDir, "recordings")
+	audioDir := filepath.Join(*dataDir, "audiomoth")
 	if err := os.MkdirAll(recordDir, 0o755); err != nil {
 		log.Printf("warning: could not create recordings dir %s: %v", recordDir, err)
+	}
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		log.Printf("warning: could not create audiomoth dir %s: %v", audioDir, err)
 	}
 
 	cfg, err := camera.LoadSettings(settingsFile)
@@ -89,14 +97,19 @@ func main() {
 	gsmMon := gsm.NewMonitor(*gsmDev, *simNumber)
 	gsmMon.Start(6*time.Second, stopBg)
 
+	audioMon := audiomoth.NewMonitor(audioDir)
+	audioMon.Start(4*time.Second, stopBg)
+
 	srv := &appServer{
 		cameraOn:     *startOn,
 		settings:     cfg,
 		settingsFile: settingsFile,
 		recordDir:    recordDir,
+		audioDir:     audioDir,
 		mtx:          mtxClient,
 		sensorMon:    sensorMon,
 		gsmMon:       gsmMon,
+		audioMon:     audioMon,
 	}
 
 	// Best-effort initial sync with MediaMTX (retries briefly in case MediaMTX is still booting)
@@ -178,6 +191,11 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/gsm", s.handleGSM)
 	mux.HandleFunc("/api/gsm/refresh", s.handleGSMRefresh)
 	mux.HandleFunc("/api/gsm/sms", s.handleGSMSMS)
+	mux.HandleFunc("/api/audiomoth", s.handleAudioMoth)
+	mux.HandleFunc("/api/audiomoth/refresh", s.handleAudioMothRefresh)
+	mux.HandleFunc("/api/audiomoth/sync-time", s.handleAudioMothSyncTime)
+	mux.HandleFunc("/api/audiomoth/record", s.handleAudioMothRecord)
+	mux.HandleFunc("/api/audiomoth/files/", s.handleAudioMothFile)
 	mux.HandleFunc("/api/camera/power", s.handlePower)
 	mux.HandleFunc("/api/settings", s.handleSettings)
 	mux.HandleFunc("/api/settings/reset", s.handleResetSettings)
@@ -214,6 +232,7 @@ func (s *appServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		System:        sysinfo.Collect(s.recordDir),
 		Sensor:        s.sensorMon.Snapshot(false),
 		GSM:           s.gsmMon.Snapshot(),
+		AudioMoth:     s.audioMon.Snapshot(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -273,6 +292,76 @@ func (s *appServer) handleGSMSMS(w http.ResponseWriter, r *http.Request) {
 		"sent":   true,
 		"record": rec,
 	})
+}
+
+func (s *appServer) handleAudioMoth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.audioMon.Snapshot())
+}
+
+func (s *appServer) handleAudioMothRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.audioMon.PollOnce()
+	writeJSON(w, http.StatusOK, s.audioMon.Snapshot())
+}
+
+func (s *appServer) handleAudioMothSyncTime(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	st, err := s.audioMon.SyncTime()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":  err.Error(),
+			"status": st,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"synced": true,
+		"status": st,
+	})
+}
+
+func (s *appServer) handleAudioMothRecord(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		DurationSec int `json:"durationSec"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.DurationSec <= 0 {
+		req.DurationSec = 4
+	}
+	res, err := s.audioMon.RecordSample(req.DurationSec)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *appServer) handleAudioMothFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/api/audiomoth/files/")
+	if name == "" || strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "..") {
+		http.Error(w, "invalid audio filename", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	http.ServeFile(w, r, filepath.Join(s.audioDir, name))
 }
 
 func (s *appServer) handlePower(w http.ResponseWriter, r *http.Request) {
