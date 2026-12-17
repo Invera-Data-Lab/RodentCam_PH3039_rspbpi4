@@ -1,0 +1,35 @@
+# RodentCam: Caddy terminates TLS for the public Tailscale Funnel URL.
+#
+# Tailscale Funnel passes raw TLS on public :443 through to 127.0.0.1:8443:
+#   sudo tailscale funnel --bg --tcp=443 tcp://127.0.0.1:8443
+# Caddy gets the *.ts.net certificate from tailscaled, which must allow it:
+#   echo TS_PERMIT_CERT_UID=caddy | sudo tee -a /etc/default/tailscaled
+#   sudo systemctl restart tailscaled
+#
+# Set RODENTCAM_PUBLIC_HOST to the Pi's Funnel name, e.g.
+# sl-01.<tailnet>.ts.net (see `tailscale status --json | jq -r .Self.DNSName`),
+# in /etc/default/caddy or a systemd drop-in, or replace it below.
+{
+	http_port 8088 # keep :80 free for the console itself
+	https_port 8443
+	auto_https disable_redirects
+}
+
+{$RODENTCAM_PUBLIC_HOST}:8443 {
+	bind 127.0.0.1
+	tls {
+		get_certificate tailscale
+	}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:80
+	log {
+		output file /var/log/caddy/rodentcam.log
+	}
+}

@@ -285,6 +285,42 @@ In any browser (laptop or phone on the same network), open:
 
 ---
 
+### Optional — Public HTTPS with Login (Tailscale Funnel + Caddy)
+
+Your ISP may use carrier-grade NAT (router WAN address in `100.64.0.0/10`), so router port forwarding cannot make the Pi public. Tailscale Funnel can, and Caddy terminates TLS on the Pi.
+
+1. **Turn on the login** (otherwise the public console is open to anyone): set a username/password for `rodentcam-web`:
+   ```bash
+   sudo mkdir -p /etc/systemd/system/rodentcam-web.service.d
+   printf '[Service]\nEnvironment=RODENTCAM_USER=admin\nEnvironment=RODENTCAM_PASSWORD=change-me\n' | \
+     sudo tee /etc/systemd/system/rodentcam-web.service.d/password.conf >/dev/null
+   sudo chmod 600 /etc/systemd/system/rodentcam-web.service.d/password.conf
+   sudo systemctl daemon-reload && sudo systemctl restart rodentcam-web
+   ```
+   The console then shows a **sign-in page** and a **Log out** button. Sessions are JWT cookies (12 h, HttpOnly, SameSite=Strict, Secure over HTTPS); 5 wrong passwords lock logins for 2 minutes.
+2. **Install Caddy** (official repo, latest stable): see <https://caddyserver.com/docs/install#debian-ubuntu-raspbian>.
+3. **Let Caddy use the Tailscale certificate, and configure it** with [`camera_web/deploy/caddy/Caddyfile`](camera_web/deploy/caddy/Caddyfile):
+   ```bash
+   echo TS_PERMIT_CERT_UID=caddy | sudo tee -a /etc/default/tailscaled && sudo systemctl restart tailscaled
+   HOST=$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+   echo "RODENTCAM_PUBLIC_HOST=$HOST" | sudo tee /etc/default/caddy
+   sudo mkdir -p /etc/systemd/system/caddy.service.d
+   printf '[Service]\nEnvironmentFile=/etc/default/caddy\n' | sudo tee /etc/systemd/system/caddy.service.d/env.conf >/dev/null
+   sudo cp camera_web/deploy/caddy/Caddyfile /etc/caddy/Caddyfile
+   sudo install -d -o caddy -g caddy /var/log/caddy
+   sudo systemctl daemon-reload && sudo systemctl enable --now caddy && sudo systemctl restart caddy
+   ```
+4. **Publish through Funnel** (Funnel must be allowed for the device in the Tailscale admin console):
+   ```bash
+   sudo tailscale funnel --bg --tcp=443 tcp://127.0.0.1:8443
+   tailscale funnel status          # shows the public https://<name>.ts.net address
+   ```
+   Turn it off with `sudo tailscale funnel --tcp=443 off`.
+
+Anyone with the link can reach the sign-in page, and a signed-in user can watch the camera, see GPS, send SMS (SIM credit) and delete recordings — use a strong password.
+
+---
+
 ## Step 5 — What You Can Check in `/diagnosis`
 
 1. **Camera Tab (Camera Module 3)**:
