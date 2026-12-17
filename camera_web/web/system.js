@@ -144,6 +144,7 @@
       text($("sysSim"), gsm.number || "—");
 
       renderCaptures(d.captures || []);
+      renderUpdates(d.update || {});
 
       const host = d.tailscaleIp || location.hostname;
       text($("sysSsh"), d.tailscaleIp ? `ssh sentinel@${d.tailscaleIp}` : "Tailscale not connected");
@@ -152,6 +153,25 @@
       text($("sysPipeUrl"), pipeUrl);
       $("sysPipeLink").href = pipeUrl;
     } catch { /* offline: keep last values */ }
+  }
+
+  function renderUpdates(u) {
+    const st = u.status || {};
+    const short = (v) => (v && v !== "none" ? v.slice(0, 12) : "—");
+    text($("upInstalled"), short(u.installed));
+    text($("upLatest"), short(st.latest));
+    const results = {
+      "up-to-date": ["ok", "UP TO DATE"], installed: ["ok", "UPDATED"], installing: ["warn", "INSTALLING"],
+      failed: ["err-chip", "FAILED"], offline: ["warn", "OFFLINE"],
+    };
+    let [cls, label] = results[st.result] || ["", u.configured ? "WAITING FOR FIRST CHECK" : "NOT SET UP"];
+    if (st.result === "up-to-date" && st.latest && u.installed && st.latest !== u.installed) [cls, label] = ["warn", "UPDATE PENDING"];
+    const chip = $("upChip"); chip.textContent = label; chip.className = `chip ${cls}`;
+    $("upDot").className = `sensor-dot ${cls === "ok" ? "ok" : cls === "err-chip" ? "err" : cls ? "warn" : ""}`;
+    text($("upResult"), st.message || "—");
+    text($("upLast"), st.checkedAt ? new Date(st.checkedAt).toLocaleString() : (u.lastCheck || "—"));
+    text($("upNext"), u.timerActive ? (u.nextCheck || "scheduled") : "timer off");
+    text($("upCritical"), st.critical ? "yes — installed on next check" : "no");
   }
 
   async function switchMode(mode) {

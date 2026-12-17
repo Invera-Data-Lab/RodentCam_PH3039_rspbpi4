@@ -180,3 +180,23 @@ func TestRequestModeTimesOutWithoutHelper(t *testing.T) {
 		t.Fatalf("want timeout error, got %v", err)
 	}
 }
+
+func TestReadUpdateInfo(t *testing.T) {
+	dir := t.TempDir()
+	versionFile = filepath.Join(dir, "version")
+	updateStatusFile = filepath.Join(dir, "update-status.json")
+
+	if u := readUpdateInfo(context.Background()); u.Installed != "none" || u.Status != nil {
+		t.Fatalf("nothing installed yet: %+v", u)
+	}
+	_ = os.WriteFile(versionFile, []byte("abc123\n"), 0o644)
+	_ = os.WriteFile(updateStatusFile, []byte(`{"result":"up-to-date","latest":"abc123","critical":false}`), 0o644)
+	u := readUpdateInfo(context.Background())
+	if u.Installed != "abc123" || !strings.Contains(string(u.Status), "up-to-date") || !u.Configured {
+		t.Fatalf("got %+v", u)
+	}
+	_ = os.WriteFile(updateStatusFile, []byte(`not json`), 0o644)
+	if u := readUpdateInfo(context.Background()); u.Status != nil {
+		t.Fatal("invalid status JSON must be ignored")
+	}
+}

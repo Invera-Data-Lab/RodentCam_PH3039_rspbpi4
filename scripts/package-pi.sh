@@ -31,9 +31,11 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="16d0", ATTRS{idProduct}=="06f3", MODE="06
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="0002", MODE="0660", GROUP="plugdev"
 EOF
 echo "$VERSION" > "$B/VERSION"
+echo "${RODENTCAM_CRITICAL:-0}" > "$B/CRITICAL"
 
 TAR="$OUT/rodentcam-pi-arm64.tar.gz"
 tar -C "$STAGE" -czf "$TAR" rodentcam-pi
 (cd "$OUT" && shasum -a 256 "$(basename "$TAR")" 2>/dev/null || sha256sum "$(basename "$TAR")") | awk '{print $1}' > "$TAR.sha256"
 echo "$VERSION" > "$OUT/VERSION"
+echo "${RODENTCAM_CRITICAL:-0}" > "$OUT/CRITICAL"
 echo "Bundle: $TAR ($(du -h "$TAR" | cut -f1)), sha256 $(cat "$TAR.sha256")"

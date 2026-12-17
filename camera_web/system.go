@@ -113,6 +113,7 @@ func (s *appServer) handleSystem(w http.ResponseWriter, r *http.Request) {
 		"units":       units,
 		"pipeline":    s.pipe.Status(ctx),
 		"captures":    s.pipe.Recent(12),
+		"update":      readUpdateInfo(ctx),
 		"camera":      map[string]any{"inUseByPipeline": s.pipe.RecorderActive()},
 		"modem":       map[string]any{"inUseByPipeline": s.pipe.UploaderActive()},
 	})
@@ -391,4 +392,48 @@ func (s *appServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	cur, hist := s.health.Snapshot()
 	writeJSON(w, http.StatusOK, map[string]any{"current": cur, "history": hist, "intervalSec": 5})
+}
+
+// ---- Automatic updates (rodentcam-update) ---------------------------------
+
+var (
+	versionFile      = "/etc/rodentcam/version"
+	updateStatusFile = "/var/lib/rodentcam/update-status.json"
+)
+
+type updateInfo struct {
+	Installed  string          `json:"installed"`
+	Status     json.RawMessage `json:"status,omitempty"` // written by rodentcam-update
+	TimerOn    bool            `json:"timerActive"`
+	NextCheck  string          `json:"nextCheck,omitempty"`
+	LastCheck  string          `json:"lastCheck,omitempty"`
+	Configured bool            `json:"configured"`
+}
+
+func readUpdateInfo(ctx context.Context) updateInfo {
+	u := updateInfo{Installed: "none"}
+	if b, err := os.ReadFile(versionFile); err == nil {
+		u.Installed = strings.TrimSpace(string(b))
+	}
+	if b, err := os.ReadFile(updateStatusFile); err == nil && json.Valid(b) {
+		u.Status = b
+	}
+	u.TimerOn = unitState(ctx, "is-active", "rodentcam-update.timer") == "active"
+	u.Configured = u.TimerOn || u.Installed != "none"
+	if out, err := exec.CommandContext(ctx, "systemctl", "show", "rodentcam-update.timer",
+		"-p", "NextElapseUSecRealtime", "-p", "LastTriggerUSec").Output(); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+			if !ok || v == "" || v == "n/a" {
+				continue
+			}
+			switch k {
+			case "NextElapseUSecRealtime":
+				u.NextCheck = v
+			case "LastTriggerUSec":
+				u.LastCheck = v
+			}
+		}
+	}
+	return u
 }

@@ -313,9 +313,13 @@ In any browser (laptop or phone on the same network), open:
 
 ## Automatic Updates (push → Pi updates itself)
 
-Every push to `main` runs [`.github/workflows/pi-release.yml`](.github/workflows/pi-release.yml): tests, builds the Pi bundle (`scripts/package-pi.sh`: console binary, mode switch, systemd units, AudioMoth udev rule, updater) and publishes it as the rolling **`pi-latest`** release. Pull requests run the same tests and build without publishing.
+Releases are built by [`.github/workflows/pi-release.yml`](.github/workflows/pi-release.yml) with `scripts/package-pi.sh` (console binary, mode switch, systemd units, AudioMoth udev rule, updater), batched to save build time:
 
-Each Pi runs `rodentcam-update` **90 s after boot and every 30 min**: if `pi-latest` is newer than `/etc/rodentcam/version`, it downloads the bundle, checks its SHA-256, installs it and restarts the console. If the new console does not answer within ~30 s, the previous binary is restored. The current mode and public-link setting are kept.
+- **Every 15 min** GitHub checks whether `main` moved since the last release. If it did, it builds the **newest `main` once** (it already contains every queued change) and publishes it as the rolling **`pi-latest`** release; if not, it stops after a couple of API calls.
+- **Critical fixes**: put `[critical]` (or `[urgent]`) in a commit message and the push is built and published **right away**; the release is marked critical.
+- **Pull requests** run the same tests and build, without publishing.
+
+Each Pi runs `rodentcam-update` **90 s after boot and every 15 min**: if `pi-latest` is newer than `/etc/rodentcam/version`, it downloads the bundle, checks its SHA-256, installs it and restarts the console. If the new console does not answer within ~30 s, the previous binary is restored. The current mode and public-link setting are kept. The console's **System → Dashboard → Updates** card shows the installed and latest version, the last result and the next check.
 
 ```bash
 rodentcam-update --check          # installed vs. latest version
