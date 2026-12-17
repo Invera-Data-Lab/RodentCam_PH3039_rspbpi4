@@ -1,0 +1,57 @@
+# Build the Raspberry Pi bundle on every PR (tests + build only) and publish
+# it on every push to main as the rolling "pi-latest" release. Each Pi runs
+# rodentcam-update (at boot and every 30 min), which installs it if it is new.
+name: Pi release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pi-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: camera_web/go.mod
+          cache: false # no third-party Go modules
+
+      - name: Vet and test
+        working-directory: camera_web
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build Pi bundle
+        env:
+          RODENTCAM_VERSION: ${{ github.sha }}
+        run: scripts/package-pi.sh dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rodentcam-pi-arm64
+          path: dist/
+
+      - name: Publish pi-latest release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f pi-latest
+          git push -f origin pi-latest
+          gh release view pi-latest >/dev/null 2>&1 || \
+            gh release create pi-latest --prerelease --title "Pi latest" \
+              --notes "Rolling build for the RodentCam Raspberry Pi units. Installed automatically by rodentcam-update."
+          gh release upload pi-latest dist/* --clobber
+          gh release edit pi-latest --notes "Rolling build for the RodentCam Raspberry Pi units (commit ${GITHUB_SHA::12}). Installed automatically by rodentcam-update."

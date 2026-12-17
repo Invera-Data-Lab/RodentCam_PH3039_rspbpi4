@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Installs a RodentCam Pi bundle. Run as root by rodentcam-update.
+# Keeps the current mode and public-link setting; restarts only the console.
+# If the new console does not come up within ~30 s, the previous binary is
+# restored.
+set -euo pipefail
+B="${1:?bundle dir}"
+NEW_VERSION="$(cat "$B/VERSION")"
+
+install -d /etc/rodentcam /var/lib/rodentcam
+[[ -x /usr/local/bin/rodentcam-web ]] && cp -p /usr/local/bin/rodentcam-web /usr/local/bin/rodentcam-web.prev
+
+install -m 0755 "$B/bin/rodentcam-web" /usr/local/bin/rodentcam-web.new
+mv -f /usr/local/bin/rodentcam-web.new /usr/local/bin/rodentcam-web
+install -m 0755 "$B/bin/rodentcam-mode" /usr/local/bin/rodentcam-mode
+install -m 0755 "$B/bin/rodentcam-update" /usr/local/bin/rodentcam-update
+install -m 0644 "$B"/systemd/* /etc/systemd/system/
+install -m 0644 "$B/udev/99-audiomoth.rules" /etc/udev/rules.d/99-audiomoth.rules
+udevadm control --reload-rules 2>/dev/null || true
+
+# Console needs access to I2C, the modem, the AudioMoth (USB HID) and audio.
+if [[ -f /etc/systemd/system/rodentcam-web.service ]]; then
+  sed -i 's/^SupplementaryGroups=.*/SupplementaryGroups=i2c dialout plugdev audio/' /etc/systemd/system/rodentcam-web.service
+fi
+
+systemctl daemon-reload
+systemctl enable --now rodentcam-mode-request.path >/dev/null 2>&1 || true
+systemctl enable rodentcam-public.service >/dev/null 2>&1 || true
+systemctl enable --now rodentcam-update.timer >/dev/null 2>&1 || true
+
+systemctl restart rodentcam-web
+ok=0
+for _ in $(seq 1 15); do
+  sleep 2
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1/login || true)"
+  if systemctl is-active --quiet rodentcam-web && [[ "$code" =~ ^(200|302)$ ]]; then ok=1; break; fi
+done
+if [[ $ok -ne 1 ]]; then
+  echo "New console did not start; rolling back." >&2
+  if [[ -x /usr/local/bin/rodentcam-web.prev ]]; then
+    cp -p /usr/local/bin/rodentcam-web.prev /usr/local/bin/rodentcam-web
+    systemctl restart rodentcam-web
+  fi
+  exit 1
+fi
+echo "$NEW_VERSION" > /etc/rodentcam/version
+echo "Installed $NEW_VERSION."
