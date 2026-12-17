@@ -54,11 +54,12 @@ jobs:
             echo "pi-latest is already at main ($main_sha); nothing to do."
             echo "build=false" >> "$GITHUB_OUTPUT"; echo "critical=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          # Pending commit messages since the last release.
+          # Pending commit subjects (first line only) since the last release, so
+          # that merely mentioning the keyword in a message body does not count.
           if [ "$last_sha" = none ]; then
-            msgs=$(gh api "repos/$REPO/commits?sha=main&per_page=50" --jq '.[].commit.message')
+            msgs=$(gh api "repos/$REPO/commits?sha=main&per_page=50" --jq '.[].commit.message | split("\n")[0]')
           else
-            msgs=$(gh api "repos/$REPO/compare/$last_sha...$main_sha" --jq '.commits[].commit.message')
+            msgs=$(gh api "repos/$REPO/compare/$last_sha...$main_sha" --jq '.commits[].commit.message | split("\n")[0]')
           fi
           critical=false
           if echo "$msgs" | grep -qiE '\[(critical|urgent)\]'; then critical=true; fi
