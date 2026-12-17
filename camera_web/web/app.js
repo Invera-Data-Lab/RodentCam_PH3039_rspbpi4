@@ -404,7 +404,7 @@
       const res = await fetch("/api/recordings");
       const items = await res.json();
       if (!items.length) {
-        recordingsList.innerHTML = `<p class="empty-note">No recordings yet. Switch to VIDEO mode and press the red shutter button to record.</p>`;
+        recordingsList.innerHTML = `<p class="empty-note">No photos or videos yet. Press the shutter in PHOTO or VIDEO mode; files are saved on the Pi in /var/lib/rodentcam/recordings.</p>`;
         return;
       }
       recordingsList.innerHTML = "";
@@ -437,7 +437,10 @@
     }
   }
 
-  function takeSnapshot() {
+  // Take a snapshot of the live frame and save it on the Pi
+  // (/var/lib/rodentcam/recordings, next to the videos). It then appears in
+  // the Clips list, where "Save" downloads it to this device.
+  async function takeSnapshot() {
     if (!video.videoWidth || !video.videoHeight) {
       toast("No live frame yet", true);
       return;
@@ -453,11 +456,21 @@
     thumbImg.src = dataUrl;
     thumbImg.classList.remove("hidden");
     thumbPlaceholder.classList.add("hidden");
-    const link = document.createElement("a");
-    link.download = `rodentcam_${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`;
-    link.href = dataUrl;
-    link.click();
-    toast("Snapshot captured");
+
+    try {
+      const blob = await (await fetch(dataUrl)).blob();
+      const res = await fetch("/api/photos", {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg" },
+        body: blob,
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      const item = await res.json();
+      toast(`Photo saved on Pi: ${item.name}`);
+      loadRecordings();
+    } catch (err) {
+      toast(`Could not save photo on Pi: ${err.message}`, true);
+    }
   }
 
   async function toggleRecord() {
