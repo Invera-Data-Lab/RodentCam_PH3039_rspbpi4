@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RodentCam — Hardware Diagnosis Console</title>
+  <link rel="stylesheet" href="/diagnosis/vendor/leaflet/leaflet.css" />
   <link rel="stylesheet" href="/diagnosis/styles.css" />
 </head>
 <body>
@@ -473,13 +474,7 @@
             </div>
 
             <div class="map-wrap" id="mapWrap">
-              <iframe
-                id="osmFrame"
-                class="osm-frame hidden"
-                title="OpenStreetMap GPS Location"
-                loading="lazy"
-                referrerpolicy="no-referrer-when-downgrade"
-              ></iframe>
+              <div id="osmMap" class="osm-frame hidden" role="img" aria-label="OpenStreetMap GPS location"></div>
               <div class="map-placeholder" id="mapPlaceholder">
                 <div class="map-ph-title" id="mapPhTitle">Waiting for GPS satellite fix...</div>
                 <div class="map-ph-sub" id="mapPhSub">Place the GPS ceramic antenna facing upward near a window or outdoors.</div>
@@ -553,6 +548,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/diagnosis/vendor/leaflet/leaflet.js"></script>
   <script src="/diagnosis/app.js"></script>
 </body>
 </html>
