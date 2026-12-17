@@ -1,29 +1,40 @@
 #!/usr/bin/env bash
-# Switch a RodentCam Pi between its two systems. The camera and the SIM868
-# modem can only be used by one program at a time, so only one mode runs.
+# Switch a RodentCam Pi between its two systems, and control its public link.
+# The camera and the SIM868 modem can only be used by one program at a time,
+# so only one mode runs.
 #
-#   rodentcam-mode demo        Diagnosis console owns camera + modem (live camera,
-#                              GPS, SMS) + public Tailscale Funnel link
-#   rodentcam-mode monitoring  Rodent-client recorder + uploader own them (protocol
-#                              system); the console stays up as a read-only viewer
-#   rodentcam-mode status      Show the current mode and services
+#   rodentcam-mode demo          Diagnosis console owns camera + modem (live
+#                                camera, GPS, SMS)
+#   rodentcam-mode monitoring    Rodent-client recorder + uploader own them
+#                                (protocol system); the console stays up as a
+#                                read-only viewer
+#   rodentcam-mode public on     Publish the console (login page) on the
+#                                internet via Tailscale Funnel -> Caddy (HTTPS)
+#   rodentcam-mode public off    Remove the public link
+#   rodentcam-mode apply-public  Re-apply the saved public setting (run at boot
+#                                by rodentcam-public.service)
+#   rodentcam-mode status        Show mode, services and public link
 #
-# The chosen mode survives reboots and power cuts: services of the active mode
-# are enabled in systemd, the others disabled. The diagnosis console, Caddy and
-# Rodent-client's dashboard stay on in both modes (they do not hold the camera
-# or modem), so the mode can be switched back from the console's System tab.
+# Everything is kept across reboots and power cuts:
+#   - the mode: services of the active mode are enabled in systemd;
+#   - the public link: saved in /etc/rodentcam/public and re-applied at boot.
+# The diagnosis console, Caddy and Rodent-client's dashboard stay on in both
+# modes, so the mode can be switched back from the console's System tab. The
+# public link is independent of the mode; switching modes never changes it.
 #
 # Options: --yes  skip the confirmation for monitoring mode
-#          --no-funnel  demo mode without the public link
+#          --no-funnel  accepted for compatibility; ignored
 set -euo pipefail
 
-MODE_FILE=/etc/rodentcam/mode
+STATE_DIR=/etc/rodentcam
+MODE_FILE=$STATE_DIR/mode
+PUBLIC_FILE=$STATE_DIR/public
 DEMO_UNITS=(mediamtx)
 MON_UNITS=(monitoring-pipeline-recorder monitoring-pipeline-uploader)
 ALWAYS_UNITS=(rodentcam-web caddy monitoring-pipeline-webui tailscaled)
-FUNNEL_TARGET="tcp://127.0.0.1:8443"
+FUNNEL_TARGET="tcp://127.0.0.1:8443" # Caddy (TLS) in front of the console
 
-YES=0; FUNNEL=1; MODE=""
+USAGE="Usage: rodentcam-mode demo|monitoring [--yes] | public on|off | apply-public | status"
 
 # --from-request FILE: used by rodentcam-mode-request.service (root) when the
 # diagnosis console asks for a switch. FILE holds "<mode> <id>"; the outcome is
@@ -34,7 +45,7 @@ if [[ "${1:-}" == "--from-request" ]]; then
   rm -f "$REQ"
   [[ "$ID" =~ ^[a-z0-9]{1,20}$ ]] || ID=x
   case "$WANT" in demo|monitoring) ;; *) printf 'error %s\ninvalid mode request\n' "$ID" > "$RESULT"; exit 1 ;; esac
-  if OUT=$("$0" "$WANT" --yes --no-funnel 2>&1); then
+  if OUT=$("$0" "$WANT" --yes 2>&1); then
     printf 'ok %s\n%s\n' "$ID" "$OUT" > "$RESULT.tmp"
   else
     printf 'error %s\n%s\n' "$ID" "$OUT" > "$RESULT.tmp"
@@ -43,17 +54,28 @@ if [[ "${1:-}" == "--from-request" ]]; then
   exit 0
 fi
 
+YES=0; CMD=""; ARG=""
 for a in "$@"; do
   case "$a" in
     --yes) YES=1 ;;
-    --no-funnel) FUNNEL=0 ;;
-    demo|monitoring|status) MODE="$a" ;;
-    *) echo "Usage: rodentcam-mode demo|monitoring|status [--yes] [--no-funnel]" >&2; exit 1 ;;
+    --no-funnel) ;;
+    demo|monitoring|status|apply-public) CMD="$a" ;;
+    public) CMD=public ;;
+    on|off) ARG="$a" ;;
+    *) echo "$USAGE" >&2; exit 1 ;;
   esac
 done
-[[ -n "$MODE" ]] || { echo "Usage: rodentcam-mode demo|monitoring|status [--yes] [--no-funnel]" >&2; exit 1; }
+[[ -n "$CMD" ]] || { echo "$USAGE" >&2; exit 1; }
+[[ "$CMD" != public || -n "$ARG" ]] || { echo "$USAGE" >&2; exit 1; }
 
 unit_exists() { systemctl list-unit-files "$1.service" --no-legend 2>/dev/null | grep -q .; }
+have_tailscale() { command -v tailscale >/dev/null; }
+
+public_url() {
+  tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print("https://" + json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true
+}
+
+funnel_is_on() { have_tailscale && tailscale funnel status 2>/dev/null | grep -q "Funnel on"; }
 
 show_status() {
   echo "Mode: $(cat "$MODE_FILE" 2>/dev/null || echo unknown)"
@@ -61,42 +83,70 @@ show_status() {
     unit_exists "$u" || continue
     printf '  %-30s %-9s %s\n' "$u" "$(systemctl is-active "$u" 2>/dev/null || true)" "$(systemctl is-enabled "$u" 2>/dev/null || true)"
   done
-  if command -v tailscale >/dev/null; then
-    if tailscale funnel status 2>/dev/null | grep -q "Funnel on"; then
-      echo "  public link: ON  ($(tailscale funnel status 2>/dev/null | grep -oE 'tcp://[a-z0-9.-]+\.ts\.net:443' | head -1 | sed 's#tcp://#https://#; s#:443##'))"
-    else
-      echo "  public link: off"
-    fi
+  local saved; saved=$(cat "$PUBLIC_FILE" 2>/dev/null || echo off)
+  if funnel_is_on; then
+    echo "  public link: ON  $(public_url)/diagnosis  (saved: $saved)"
+  else
+    echo "  public link: off (saved: $saved)"
   fi
 }
 
-if [[ "$MODE" == status ]]; then show_status; exit 0; fi
-[[ $EUID -eq 0 ]] || { echo "Run with sudo: sudo rodentcam-mode $MODE" >&2; exit 1; }
+if [[ "$CMD" == status ]]; then show_status; exit 0; fi
+[[ $EUID -eq 0 ]] || { echo "Run with sudo: sudo rodentcam-mode $*" >&2; exit 1; }
+mkdir -p "$STATE_DIR"
 
 stop_units()  { for u in "$@"; do unit_exists "$u" && systemctl disable --now "$u" >/dev/null 2>&1 || true; done; }
 start_units() { for u in "$@"; do unit_exists "$u" && systemctl enable --now "$u" >/dev/null 2>&1 || echo "  warning: $u did not start (journalctl -u $u)"; done; }
 
-if [[ "$MODE" == monitoring ]]; then
-  if [[ $YES -eq 0 ]]; then
-    echo "Monitoring mode starts uploading captures to the project server."
-    echo "Only continue if Hammad has confirmed this unit's folder on the server."
-    read -rp "Type yes to continue: " ans
-    [[ "$ans" == yes ]] || { echo "Cancelled."; exit 1; }
-  fi
-  command -v tailscale >/dev/null && tailscale funnel --tcp=443 off >/dev/null 2>&1 || true
-  stop_units "${DEMO_UNITS[@]}"
-  start_units "${ALWAYS_UNITS[@]}" "${MON_UNITS[@]}"
-else
-  stop_units "${MON_UNITS[@]}"
-  start_units "${ALWAYS_UNITS[@]}" "${DEMO_UNITS[@]}"
-  if [[ $FUNNEL -eq 1 ]] && command -v tailscale >/dev/null; then
-    tailscale funnel --bg --tcp=443 "$FUNNEL_TARGET" >/dev/null 2>&1 || echo "  warning: could not start the public Funnel link"
-  else
-    command -v tailscale >/dev/null && tailscale funnel --tcp=443 off >/dev/null 2>&1 || true
-  fi
-fi
+# Wait (up to ~60 s) for tailscaled to be logged in and online, e.g. at boot.
+wait_tailscale() {
+  have_tailscale || return 1
+  for _ in $(seq 1 30); do
+    tailscale status >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  return 1
+}
 
-mkdir -p "$(dirname "$MODE_FILE")"
-echo "$MODE" > "$MODE_FILE"
-echo "Switched to $MODE mode (kept after reboot)."
+apply_public() {
+  local want; want=$(cat "$PUBLIC_FILE" 2>/dev/null || echo off)
+  have_tailscale || { echo "  warning: tailscale not installed"; return 0; }
+  if [[ "$want" == on ]]; then
+    unit_exists caddy && systemctl enable --now caddy >/dev/null 2>&1 || true
+    if ! wait_tailscale; then echo "  warning: Tailscale not connected; public link not applied"; return 1; fi
+    tailscale funnel --bg --tcp=443 "$FUNNEL_TARGET" >/dev/null 2>&1 \
+      || { echo "  warning: could not start the public link (is Funnel allowed for this device?)"; return 1; }
+  else
+    tailscale funnel --tcp=443 off >/dev/null 2>&1 || true
+  fi
+}
+
+case "$CMD" in
+  public)
+    echo "$ARG" > "$PUBLIC_FILE"
+    apply_public
+    echo "Public link turned $ARG (kept after reboot)."
+    ;;
+  apply-public)
+    apply_public
+    ;;
+  monitoring)
+    if [[ $YES -eq 0 ]]; then
+      echo "Monitoring mode starts uploading captures to the project server."
+      echo "Only continue if Hammad has confirmed this unit's folder on the server."
+      read -rp "Type yes to continue: " ans
+      [[ "$ans" == yes ]] || { echo "Cancelled."; exit 1; }
+    fi
+    stop_units "${DEMO_UNITS[@]}"
+    start_units "${ALWAYS_UNITS[@]}" "${MON_UNITS[@]}"
+    echo "$CMD" > "$MODE_FILE"
+    echo "Switched to $CMD mode (kept after reboot)."
+    ;;
+  demo)
+    stop_units "${MON_UNITS[@]}"
+    start_units "${ALWAYS_UNITS[@]}" "${DEMO_UNITS[@]}"
+    echo "$CMD" > "$MODE_FILE"
+    echo "Switched to $CMD mode (kept after reboot)."
+    ;;
+esac
 show_status

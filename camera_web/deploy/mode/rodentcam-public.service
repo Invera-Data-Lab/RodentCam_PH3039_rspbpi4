@@ -1,0 +1,13 @@
+[Unit]
+Description=Re-apply the saved RodentCam public link (Tailscale Funnel -> Caddy) at boot
+After=network-online.target tailscaled.service caddy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Waits up to ~60 s for Tailscale to come online.
+ExecStart=/usr/local/bin/rodentcam-mode apply-public
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
