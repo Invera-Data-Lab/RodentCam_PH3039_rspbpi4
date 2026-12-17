@@ -14,7 +14,7 @@ Everything works **headlessly** (no micro-HDMI cable or external monitor require
 ├── flash_tui/       # Cross-platform Rust TUI to flash & pre-configure Wi-Fi + SSH on microSD
 ├── camera_web/      # Lightweight Go + MediaMTX Diagnosis Console (http://<pi-ip>/diagnosis)
 │   └── deploy/      # One-command deploy scripts for Windows (.ps1) and Linux/macOS (.sh)
-├── scripts/         # SSH key setup & Pi user account helpers (Linux/macOS)
+├── scripts/         # SSH key, user account & unit setup helpers (Linux/macOS)
 ├── LICENSE          # MIT License
 └── README.md
 ```
@@ -55,6 +55,11 @@ Always run `sudo poweroff` and unplug USB-C power before plugging/unplugging rib
 3. Screw on both the **GSM antenna** and **GPS antenna** (ceramic square facing upward).
 4. Plug the short micro-USB **data** cable from the HAT's `USB TO UART` port into a **blue USB 3.0 port** on the Pi 4 (the black USB 2.0 ports do not work reliably with this board).
 5. Place the HAT beside the Pi. After powering the Pi on, if the HAT's `NET` LED is not blinking, press and hold the HAT's **`PWRKEY`** button for ~2 seconds.
+
+### 1.4 AudioMoth 1.2.0 Acoustic / Ultrasonic Logger
+- **What it captures:** Full-spectrum audio up to **384 kHz** — including **ultrasonic rodent vocalizations (20–90 kHz)**, footsteps/gnawing, and ambient bioacoustics alongside the camera.
+- **How to connect for USB diagnostics:** Slide the side switch to **`USB/OFF`** (middle position) and connect a USB-A to micro-USB **data cable** to the Raspberry Pi 4.
+- **In the field:** Insert a microSD card + 3× AA batteries and switch to **`DEFAULT`** (continuous) or **`CUSTOM`** (scheduled) — it runs standalone inside its waterproof case.
 
 ---
 
@@ -241,6 +246,13 @@ ssh sl-01        # from now on, no password
 ```
 The new password is hashed on your computer, so it never appears on a command line or in the Pi's logs. Running the script again for an existing user updates its groups, password and key. For automation, set `PI_USER_PASSWORD` (and `ADMIN_SUDO_PASSWORD` if the admin's `sudo` asks for one).
 
+**Prepare the unit (hostname, locale, optional Tailscale)** — sets the hostname to the device ID and keeps it across reboots (cloud-init would otherwise reset it from `user-data`), installs the `en_US.UTF-8` locale so SSH from macOS stops printing locale warnings, and with `--tailscale` joins your tailnet with Tailscale SSH (it prints a link to approve the Pi):
+```bash
+./setup_unit.sh sentinel@192.168.1.11 sl-01 --tailscale
+ssh sentinel@sl-01           # from anywhere, once your computer is on the same tailnet
+```
+Tailscale remote access needs normal internet on the Pi (Ethernet/Wi-Fi); it does not work over the SIM868 2G link. In the Tailscale admin console, use **Disable key expiry** on each unit so it does not drop off after 180 days.
+
 **Removing the old account afterwards:** the diagnosis services run as the user that deployed them. Before deleting that user, re-run the Step 4 deploy as the new user (it rewrites `User=` in both services), or point the services at the new user by hand:
 ```bash
 sudo sed -i 's/^User=rodentcam$/User=sentinel/; s/^Group=rodentcam$/Group=sentinel/' \
@@ -299,6 +311,10 @@ In any browser (laptop or phone on the same network), open:
    - Live 2G signal strength (`CSQ 0–31` & dBm; protocol target is `≥ 10`), carrier, registration status, SIM readiness, model, IMEI, and module SIM number.
    - Live **GPS coordinates (WGS-84)** pinned on **OpenStreetMap**, with satellite count, altitude, HDOP, UTC time, and 1-click coordinate copy.
    - **SMS Diagnostic Test**: enter a phone number + message (**capped at 20 words** on both UI and backend) and send a real SMS through the SIM868.
+4. **AudioMoth Tab (AudioMoth 1.2.0)**:
+   - Pure-Go `/dev/hidraw*` USB HID driver (Open Acoustic Devices protocol): reads **Hardware UID**, **Firmware Version & Name**, **Battery / USB Power Voltage**, and **Internal RTC Clock & Drift**.
+   - **Sync Clock & Blink LED** button sets the AudioMoth's internal RTC to the Pi's UTC clock and physically blinks the green LED on the board to confirm communication.
+   - **USB Microphone Capture Test**: automatically activates if flashed with `AudioMoth-USB-Microphone` firmware (records a 4 s WAV sample, plots waveform + Peak/RMS dBFS, and plays back in browser).
 
 ---
 

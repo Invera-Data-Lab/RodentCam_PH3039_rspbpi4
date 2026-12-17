@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RodentCam — Hardware Diagnosis Console</title>
+  <link rel="stylesheet" href="/diagnosis/vendor/leaflet/leaflet.css" />
   <link rel="stylesheet" href="/diagnosis/styles.css" />
 </head>
 <body>
@@ -29,6 +30,10 @@
         <button type="button" class="nav-pill" data-view="gsm">
           <span class="nav-dot" id="navDotGsm"></span>
           <span>GSM &amp; GPS</span>
+        </button>
+        <button type="button" class="nav-pill" data-view="audiomoth">
+          <span class="nav-dot" id="navDotAudio"></span>
+          <span>AudioMoth</span>
         </button>
       </nav>
 
@@ -473,13 +478,7 @@
             </div>
 
             <div class="map-wrap" id="mapWrap">
-              <iframe
-                id="osmFrame"
-                class="osm-frame hidden"
-                title="OpenStreetMap GPS Location"
-                loading="lazy"
-                referrerpolicy="no-referrer-when-downgrade"
-              ></iframe>
+              <div id="osmMap" class="osm-frame hidden" role="img" aria-label="OpenStreetMap GPS location"></div>
               <div class="map-placeholder" id="mapPlaceholder">
                 <div class="map-ph-title" id="mapPhTitle">Waiting for GPS satellite fix...</div>
                 <div class="map-ph-sub" id="mapPhSub">Place the GPS ceramic antenna facing upward near a window or outdoors.</div>
@@ -550,9 +549,116 @@
         </aside>
       </div>
     </main>
+
+    <!-- ================================================================== -->
+    <!-- VIEW 4: AUDIOMOTH 1.2.0 ACOUSTIC / ULTRASONIC LOGGER               -->
+    <!-- ================================================================== -->
+    <main class="view" id="view-audiomoth">
+      <div class="gsm-layout">
+        <div class="gsm-main-col">
+          <!-- AudioMoth Hardware & HID Diagnostics Card -->
+          <section class="white-card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="sensor-dot" id="amDot"></span>
+                <span class="card-title">AUDIOMOTH 1.2.0 ACOUSTIC LOGGER</span>
+                <span class="chip" id="amModeChip">OFFLINE</span>
+              </div>
+              <div class="gps-actions">
+                <button type="button" id="btnAmSyncTime" class="btn-soft-sm">Sync Clock &amp; Blink LED</button>
+                <button type="button" id="btnAmRefresh" class="btn-soft-sm">Refresh</button>
+              </div>
+            </div>
+
+            <p class="banner-warn hidden" id="amErrorBanner"></p>
+
+            <div class="kpi-row">
+              <div class="kpi-box">
+                <span class="kpi-label">FIRMWARE</span>
+                <span class="kpi-value small-val" id="amFwVer">—</span>
+                <span class="kpi-sub" id="amFwDesc">Waiting for USB HID...</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">BATTERY / POWER</span>
+                <span class="kpi-value small-val accent" id="amBattery">—</span>
+                <span class="kpi-sub" id="amUsbId">USB 16d0:06f3</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">INTERNAL RTC CLOCK</span>
+                <span class="kpi-value small-val" id="amTime">—</span>
+                <span class="kpi-sub" id="amDrift">Drift: —</span>
+              </div>
+            </div>
+
+            <div class="kv-grid">
+              <div class="kv-row"><span>Hardware UID</span><strong id="amUid">—</strong></div>
+              <div class="kv-row"><span>HID Device</span><strong id="amHidDev">—</strong></div>
+              <div class="kv-row"><span>USB Audio (ALSA)</span><strong id="amAlsa">Not active</strong></div>
+              <div class="kv-row"><span>Capture Band</span><strong>Audible + Ultrasonic (≤ 384 kHz)</strong></div>
+              <div class="kv-row"><span>Product</span><strong id="amProduct">—</strong></div>
+              <div class="kv-row"><span>Updated</span><strong id="amUpdated">—</strong></div>
+            </div>
+          </section>
+
+          <!-- AudioMoth USB Microphone Sample Card -->
+          <section class="white-card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="card-title">USB MICROPHONE CAPTURE TEST</span>
+                <span class="chip" id="amMicChip">HID LOGGER MODE</span>
+              </div>
+              <button type="button" id="btnAmRecord" class="btn-apply-sm" disabled>Record 4s Sample</button>
+            </div>
+
+            <p class="sms-hint" id="amMicHint">
+              Standard AudioMoth firmware uses USB HID for diagnostics &amp; clock sync and records uncompressed <code>.WAV</code> files directly to its own microSD card on 3× AA batteries. If flashed with <strong>AudioMoth-USB-Microphone</strong> firmware, live 4-second audio capture activates here automatically.
+            </p>
+
+            <div id="amWaveWrap" class="wave-wrap hidden">
+              <div class="wave-bars" id="amWaveBars"></div>
+              <div class="wave-meta">
+                <span id="amWaveStats">Peak -- dBFS • RMS -- dBFS</span>
+                <a id="amWavDownload" class="text-btn" download>Download WAV</a>
+              </div>
+              <audio id="amAudioPlayer" class="audio-player" controls></audio>
+            </div>
+          </section>
+        </div>
+
+        <!-- Right column: What AudioMoth Captures & Switch Guide -->
+        <aside class="white-card">
+          <div class="card-head">
+            <span class="card-title">WHAT IT CAPTURES &amp; SWITCH GUIDE</span>
+          </div>
+
+          <p class="sms-hint">
+            <strong>AudioMoth 1.2.0</strong> is a full-spectrum bioacoustic logger capable of sampling up to <strong>384 kHz</strong>. In RodentCam / SENTINEL-RAT, it runs alongside the camera to record:
+          </p>
+
+          <div class="kv-list">
+            <div class="kv-row"><span>Rodent Ultrasonic Calls</span><strong>20 – 90 kHz</strong></div>
+            <div class="kv-row"><span>Audible Activity</span><strong>Footsteps, gnawing, vocal</strong></div>
+            <div class="kv-row"><span>Storage Format</span><strong>Uncompressed .WAV (microSD)</strong></div>
+            <div class="kv-row"><span>Field Power</span><strong>3× AA Batteries (standalone)</strong></div>
+          </div>
+
+          <div class="sms-log-head">Side Switch Positions</div>
+          <div class="kv-list">
+            <div class="kv-row"><span><strong>USB / OFF</strong> (middle)</span><strong>USB diagnostics &amp; clock sync</strong></div>
+            <div class="kv-row"><span><strong>DEFAULT</strong> (top)</span><strong>Continuous SD recording</strong></div>
+            <div class="kv-row"><span><strong>CUSTOM</strong> (bottom)</span><strong>Scheduled field recording</strong></div>
+          </div>
+
+          <p class="setting-note">
+            Tip: Click <strong>Sync Clock &amp; Blink LED</strong> while switched to <strong>USB/OFF</strong> — the green LED on the AudioMoth will flash to confirm USB communication and synchronize its internal clock with the Pi.
+          </p>
+        </aside>
+      </div>
+    </main>
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/diagnosis/vendor/leaflet/leaflet.js"></script>
   <script src="/diagnosis/app.js"></script>
 </body>
 </html>

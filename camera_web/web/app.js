@@ -9,6 +9,7 @@
   const navDotCam = document.getElementById("navDotCam");
   const navDotSensor = document.getElementById("navDotSensor");
   const navDotGsm = document.getElementById("navDotGsm");
+  const navDotAudio = document.getElementById("navDotAudio");
 
   // Camera viewfinder & controls
   const video = document.getElementById("video");
@@ -86,7 +87,7 @@
   const gpsFixChip = document.getElementById("gpsFixChip");
   const btnCopyCoords = document.getElementById("btnCopyCoords");
   const osmExternalLink = document.getElementById("osmExternalLink");
-  const osmFrame = document.getElementById("osmFrame");
+  const osmMapEl = document.getElementById("osmMap");
   const mapPlaceholder = document.getElementById("mapPlaceholder");
   const mapPhTitle = document.getElementById("mapPhTitle");
   const mapPhSub = document.getElementById("mapPhSub");
@@ -107,6 +108,32 @@
   const btnSmsSend = document.getElementById("btnSmsSend");
   const smsHistory = document.getElementById("smsHistory");
 
+  // AudioMoth elements
+  const amDot = document.getElementById("amDot");
+  const amModeChip = document.getElementById("amModeChip");
+  const amErrorBanner = document.getElementById("amErrorBanner");
+  const amFwVer = document.getElementById("amFwVer");
+  const amFwDesc = document.getElementById("amFwDesc");
+  const amBattery = document.getElementById("amBattery");
+  const amUsbId = document.getElementById("amUsbId");
+  const amTime = document.getElementById("amTime");
+  const amDrift = document.getElementById("amDrift");
+  const amUid = document.getElementById("amUid");
+  const amHidDev = document.getElementById("amHidDev");
+  const amAlsa = document.getElementById("amAlsa");
+  const amProduct = document.getElementById("amProduct");
+  const amUpdated = document.getElementById("amUpdated");
+  const btnAmSyncTime = document.getElementById("btnAmSyncTime");
+  const btnAmRefresh = document.getElementById("btnAmRefresh");
+  const amMicChip = document.getElementById("amMicChip");
+  const amMicHint = document.getElementById("amMicHint");
+  const btnAmRecord = document.getElementById("btnAmRecord");
+  const amWaveWrap = document.getElementById("amWaveWrap");
+  const amWaveBars = document.getElementById("amWaveBars");
+  const amWaveStats = document.getElementById("amWaveStats");
+  const amWavDownload = document.getElementById("amWavDownload");
+  const amAudioPlayer = document.getElementById("amAudioPlayer");
+
   const toastEl = document.getElementById("toast");
 
   let pc = null;
@@ -120,7 +147,13 @@
   let recStartedAt = null;
   let recTimerHandle = null;
   let lastSnapUrl = null;
-  let lastMapKey = "";
+  // Leaflet map: created once on the first GPS fix, then only the marker moves
+  // (no iframe reloads, no re-render of the whole map on every 6 s poll).
+  let gpsMap = null;
+  let gpsMarker = null;
+  let lastMarkerLatLng = null;
+  let hadGpsFix = false;
+  let lastSmsKey = "";
   let lastCoordsText = "";
 
   function toast(msg, isError = false) {
@@ -168,7 +201,12 @@
       v.classList.toggle("active", v.id === `view-${name}`);
     });
     if (name === "sensor") pollSensor();
-    if (name === "gsm") pollGSM();
+    if (name === "gsm") {
+      // The map was laid out while this tab was hidden; re-measure it.
+      if (gpsMap) setTimeout(() => gpsMap.invalidateSize(), 0);
+      pollGSM();
+    }
+    if (name === "audiomoth") pollAudioMoth();
   }
 
   document.querySelectorAll(".nav-pill").forEach((btn) => {
@@ -661,6 +699,36 @@
   // =========================================================================
   // VIEW 3: WAVESHARE SIM868 GSM + GPS (OPENSTREETMAP) + SMS TESTER
   // =========================================================================
+  // Show (lat, lon) on the map without reloading it. The map is built on the
+  // first call; later calls move the marker only when the position actually
+  // changed, and pan only when the marker would leave the visible area, so a
+  // user's own zoom/pan is kept.
+  const MARKER_MOVE_MIN_M = 1; // ignore sub-metre GPS jitter
+  function updateGpsMap(lat, lon) {
+    if (typeof L === "undefined") return; // Leaflet failed to load
+    const ll = L.latLng(lat, lon);
+
+    if (!gpsMap) {
+      gpsMap = L.map(osmMapEl, { zoomControl: true, attributionControl: true }).setView(ll, 17);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        // OSM blocks tile requests that carry no Referer (HTTP 403 "access blocked").
+        referrerPolicy: "strict-origin-when-cross-origin",
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      }).addTo(gpsMap);
+      gpsMarker = L.marker(ll, { title: "Pi GPS position" }).addTo(gpsMap);
+      lastMarkerLatLng = ll;
+      // The container may have been hidden until now; let Leaflet measure it.
+      setTimeout(() => gpsMap.invalidateSize(), 0);
+      return;
+    }
+
+    if (lastMarkerLatLng && gpsMap.distance(lastMarkerLatLng, ll) < MARKER_MOVE_MIN_M) return;
+    gpsMarker.setLatLng(ll);
+    lastMarkerLatLng = ll;
+    if (!gpsMap.getBounds().pad(-0.2).contains(ll)) gpsMap.panTo(ll);
+  }
+
   function renderGSM(g) {
     if (!g) return;
     gsmDevChip.textContent = g.device || "/dev/ttyUSB0";
@@ -724,26 +792,27 @@
       gpsLat.textContent = lat.toFixed(6);
       gpsLon.textContent = lon.toFixed(6);
       lastCoordsText = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+      hadGpsFix = true;
 
-      const delta = 0.004;
-      const bbox = `${(lon - delta).toFixed(6)},${(lat - delta).toFixed(6)},${(lon + delta).toFixed(6)},${(lat + delta).toFixed(6)}`;
-      const mapKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
-      if (mapKey !== lastMapKey) {
-        lastMapKey = mapKey;
-        osmFrame.src = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${lat.toFixed(6)}%2C${lon.toFixed(6)}`;
-      }
-      osmFrame.classList.remove("hidden");
+      osmMapEl.classList.remove("hidden");
       mapPlaceholder.classList.add("hidden");
+      updateGpsMap(lat, lon);
       osmExternalLink.href = `https://www.openstreetmap.org/?mlat=${lat.toFixed(6)}&mlon=${lon.toFixed(6)}#map=17/${lat.toFixed(6)}/${lon.toFixed(6)}`;
       osmExternalLink.classList.remove("hidden");
       btnCopyCoords.classList.remove("hidden");
+    } else if (hadGpsFix && gpsMap) {
+      // Fix dropped (e.g. a cloud or a hand over the antenna): keep the map and
+      // the last known position on screen instead of blanking it.
+      gpsDot.className = gps.powered ? "sensor-dot warn" : "sensor-dot";
+      gpsFixChip.textContent = gps.powered ? "NO FIX · LAST KNOWN" : "OFFLINE · LAST KNOWN";
+      gpsFixChip.className = "chip warn";
     } else {
       gpsDot.className = gps.powered ? "sensor-dot warn" : "sensor-dot";
       gpsFixChip.textContent = gps.powered ? "ACQUIRING" : "OFFLINE";
       gpsFixChip.className = `chip ${gps.powered ? "warn" : ""}`;
       gpsLat.textContent = "—";
       gpsLon.textContent = "—";
-      osmFrame.classList.add("hidden");
+      osmMapEl.classList.add("hidden");
       mapPlaceholder.classList.remove("hidden");
       osmExternalLink.classList.add("hidden");
       btnCopyCoords.classList.add("hidden");
@@ -753,8 +822,12 @@
       mapPhSub.textContent = "Place the GPS antenna near a window or outdoors for a clear view of the sky (1–3 min cold start).";
     }
 
-    // Recent SMS history
+    // Recent SMS history: only rebuild the list when it actually changed,
+    // so it does not flicker on every poll.
     const list = Array.isArray(g.recentSms) ? g.recentSms : [];
+    const smsKey = JSON.stringify(list);
+    if (smsKey === lastSmsKey) return;
+    lastSmsKey = smsKey;
     if (!list.length) {
       smsHistory.innerHTML = `<p class="empty-note">No test SMS sent during this session.</p>`;
     } else {
@@ -766,10 +839,21 @@
         const statusTxt = item.success
           ? `Sent (${item.words}w${item.reference ? `, ref ${item.reference}` : ""})`
           : `Failed: ${item.error || "error"}`;
-        div.innerHTML = `
-          <div class="sms-item-top"><span>To: ${item.to}</span><span>${ts}</span></div>
-          <div class="sms-item-msg">${item.message}</div>
-          <div class="sms-item-meta">${statusTxt}</div>`;
+        // Build with textContent: number and message are user input.
+        const top = document.createElement("div");
+        top.className = "sms-item-top";
+        const toSpan = document.createElement("span");
+        toSpan.textContent = `To: ${item.to ?? ""}`;
+        const tsSpan = document.createElement("span");
+        tsSpan.textContent = ts;
+        top.append(toSpan, tsSpan);
+        const msg = document.createElement("div");
+        msg.className = "sms-item-msg";
+        msg.textContent = item.message ?? "";
+        const meta = document.createElement("div");
+        meta.className = "sms-item-meta";
+        meta.textContent = statusTxt;
+        div.append(top, msg, meta);
         smsHistory.appendChild(div);
       }
     }
@@ -853,6 +937,142 @@
   });
 
   // =========================================================================
+  // VIEW 4: AUDIOMOTH 1.2.0 ACOUSTIC / ULTRASONIC LOGGER
+  // =========================================================================
+  function renderAudioMoth(a) {
+    if (!a) return;
+    amModeChip.textContent = (a.mode || "OFFLINE").toUpperCase();
+    amModeChip.className = `chip ${a.connected ? "ok" : "warn"}`;
+
+    if (a.error) {
+      amErrorBanner.textContent = a.error;
+      amErrorBanner.classList.remove("hidden");
+    } else {
+      amErrorBanner.classList.add("hidden");
+    }
+
+    if (a.connected && !a.error) {
+      amDot.className = "sensor-dot ok";
+      navDotAudio.className = "nav-dot ok";
+    } else if (a.connected) {
+      amDot.className = "sensor-dot warn";
+      navDotAudio.className = "nav-dot warn";
+    } else {
+      amDot.className = "sensor-dot err";
+      navDotAudio.className = "nav-dot warn";
+    }
+
+    amFwVer.textContent = a.firmwareVersion ? `v${a.firmwareVersion}` : (a.connected ? "Detected" : "—");
+    amFwDesc.textContent = a.firmwareDesc || (a.connected ? a.mode : "Not connected");
+    amBattery.textContent = a.batteryState || "—";
+    amUsbId.textContent = a.usbId ? `USB ${a.usbId}` : "USB 16d0:06f3";
+    amTime.textContent = a.deviceTimeUtc || "—";
+    if (typeof a.clockDriftSec === "number") {
+      const sign = a.clockDriftSec >= 0 ? "+" : "";
+      amDrift.textContent = Math.abs(a.clockDriftSec) <= 2 ? "Synced with Pi" : `Drift: ${sign}${a.clockDriftSec} s`;
+    } else {
+      amDrift.textContent = "Drift: —";
+    }
+
+    amUid.textContent = a.uid || "—";
+    amHidDev.textContent = a.hidDevice || "—";
+    amProduct.textContent = a.product || "—";
+    amUpdated.textContent = a.updatedAt ? new Date(a.updatedAt).toLocaleTimeString() : "—";
+    btnAmSyncTime.disabled = !a.hidDevice;
+
+    if (a.alsaAvailable) {
+      amAlsa.textContent = a.alsaCard || "Available";
+      amMicChip.textContent = "USB MIC READY";
+      amMicChip.className = "chip ok";
+      btnAmRecord.disabled = false;
+      amMicHint.textContent = "AudioMoth USB Microphone mode detected! Click 'Record 4s Sample' to capture live audio, inspect signal levels, and play it back.";
+    } else {
+      amAlsa.textContent = "Not active (HID mode)";
+      amMicChip.textContent = a.connected ? "HID LOGGER MODE" : "OFFLINE";
+      amMicChip.className = "chip";
+      btnAmRecord.disabled = true;
+    }
+  }
+
+  async function pollAudioMoth() {
+    try {
+      const res = await fetch("/api/audiomoth");
+      if (!res.ok) return;
+      renderAudioMoth(await res.json());
+    } catch {
+      amDot.className = "sensor-dot err";
+    }
+  }
+
+  btnAmRefresh.addEventListener("click", async () => {
+    btnAmRefresh.disabled = true;
+    btnAmRefresh.textContent = "Scanning...";
+    try {
+      const res = await fetch("/api/audiomoth/refresh", { method: "POST" });
+      if (res.ok) {
+        renderAudioMoth(await res.json());
+        toast("AudioMoth status refreshed");
+      }
+    } catch {
+      toast("Refresh failed", true);
+    } finally {
+      btnAmRefresh.disabled = false;
+      btnAmRefresh.textContent = "Refresh";
+    }
+  });
+
+  btnAmSyncTime.addEventListener("click", async () => {
+    btnAmSyncTime.disabled = true;
+    btnAmSyncTime.textContent = "Syncing...";
+    try {
+      const res = await fetch("/api/audiomoth/sync-time", { method: "POST" });
+      const data = await res.json();
+      if (data.status) renderAudioMoth(data.status);
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      toast("AudioMoth clock synced (LED blinked!)");
+    } catch (err) {
+      toast(`Clock sync failed: ${err.message}`, true);
+    } finally {
+      btnAmSyncTime.textContent = "Sync Clock & Blink LED";
+      btnAmSyncTime.disabled = false;
+    }
+  });
+
+  btnAmRecord.addEventListener("click", async () => {
+    btnAmRecord.disabled = true;
+    btnAmRecord.textContent = "Recording 4s...";
+    try {
+      const res = await fetch("/api/audiomoth/record", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ durationSec: 4 }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      amWaveWrap.classList.remove("hidden");
+      amWaveBars.innerHTML = "";
+      for (const v of data.waveform || []) {
+        const bar = document.createElement("span");
+        bar.className = "wave-bar";
+        bar.style.height = `${Math.max(8, Math.round(v * 100))}%`;
+        amWaveBars.appendChild(bar);
+      }
+      amWaveStats.textContent = `${data.sampleRate / 1000} kHz • Peak ${data.peakDbfs} dBFS • RMS ${data.rmsDbfs} dBFS`;
+      const url = `/api/audiomoth/files/${encodeURIComponent(data.fileName)}`;
+      amAudioPlayer.src = url;
+      amWavDownload.href = url;
+      amWavDownload.download = data.fileName;
+      toast("Audio sample captured!");
+    } catch (err) {
+      toast(`Capture failed: ${err.message}`, true);
+    } finally {
+      btnAmRecord.textContent = "Record 4s Sample";
+      btnAmRecord.disabled = false;
+    }
+  });
+
+  // =========================================================================
   // GLOBAL STATUS POLLER & BOOT
   // =========================================================================
   async function pollStatus() {
@@ -892,6 +1112,9 @@
       if (data.gsm) {
         navDotGsm.className = data.gsm.connected && data.gsm.registered ? "nav-dot ok" : "nav-dot warn";
       }
+      if (data.audiomoth) {
+        navDotAudio.className = data.audiomoth.connected && !data.audiomoth.error ? "nav-dot ok" : "nav-dot warn";
+      }
 
       if (data.cameraEnabled && !pc && data.stream.ready) {
         startWebRTC();
@@ -912,7 +1135,9 @@
   });
   pollSensor();
   pollGSM();
+  pollAudioMoth();
   setInterval(pollStatus, 4000);
   setInterval(pollSensor, 2000);
   setInterval(pollGSM, 6000);
+  setInterval(pollAudioMoth, 5000);
 })();
