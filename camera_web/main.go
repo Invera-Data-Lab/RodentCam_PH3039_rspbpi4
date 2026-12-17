@@ -4,8 +4,10 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -169,9 +171,20 @@ func main() {
 	mux := http.NewServeMux()
 	srv.registerRoutes(mux)
 
+	auth, err := newSessionAuth(os.Getenv("RODENTCAM_USER"), os.Getenv("RODENTCAM_PASSWORD"), *dataDir)
+	if err != nil {
+		log.Fatalf("login setup failed: %v", err)
+	}
+	registerAuthRoutes(mux, auth)
+	if auth != nil {
+		log.Printf("login enabled for user %q (sessions: %s)", auth.user, sessionTTL)
+	} else {
+		log.Printf("WARNING: RODENTCAM_PASSWORD not set; console is open without login")
+	}
+
 	httpServer := &http.Server{
 		Addr:              *addr,
-		Handler:           mux,
+		Handler:           auth.wrap(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -263,6 +276,7 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/settings/reset", s.handleResetSettings)
 	mux.HandleFunc("/api/whep", s.handleWHEP)
 	mux.HandleFunc("/api/whep/", s.handleWHEP)
+	mux.HandleFunc("/api/photos", s.handlePhotoUpload)
 	mux.HandleFunc("/api/recordings", s.handleRecordingsList)
 	mux.HandleFunc("/api/recordings/", s.handleRecordingItem)
 }
@@ -593,6 +607,93 @@ func (s *appServer) handleRecordingItem(w http.ResponseWriter, r *http.Request) 
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// registerAuthRoutes adds /login, /api/login, /api/logout and /api/me.
+// With auth disabled, /login just goes to the console and /api/me says so.
+func registerAuthRoutes(mux *http.ServeMux, auth *sessionAuth) {
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		if auth == nil {
+			http.Redirect(w, r, "/diagnosis", http.StatusFound)
+			return
+		}
+		if _, ok := auth.currentClaims(r); ok {
+			http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusFound)
+			return
+		}
+		page, err := webFS.ReadFile("web/login.html")
+		if err != nil {
+			http.Error(w, "login page missing", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(page)
+	})
+	if auth == nil {
+		mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{"user": nil, "authEnabled": false})
+		})
+		return
+	}
+	mux.HandleFunc("/api/login", auth.handleLogin)
+	mux.HandleFunc("/api/logout", auth.handleLogout)
+	mux.HandleFunc("/api/me", auth.handleMe)
+}
+
+// maxPhotoBytes caps one uploaded snapshot (a 4K JPEG is ~2-4 MB).
+const maxPhotoBytes = 15 << 20
+
+// handlePhotoUpload stores a JPEG snapshot taken in the browser on the Pi,
+// next to the video recordings, as photo_YYYY-MM-DD_HH-MM-SS.jpg, so photos
+// and videos are kept in one place and listed together under Clips.
+func (s *appServer) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxPhotoBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "photo too large or unreadable")
+		return
+	}
+	// JPEG files start with FF D8 FF.
+	if len(data) < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "body must be a JPEG image")
+		return
+	}
+	if err := os.MkdirAll(s.recordDir, 0o755); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	base := "photo_" + time.Now().Format("2006-01-02_15-04-05")
+	name := base + ".jpg"
+	for i := 2; ; i++ { // two shots in the same second must not overwrite
+		f, err := os.OpenFile(filepath.Join(s.recordDir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			name = fmt.Sprintf("%s_%d.jpg", base, i)
+			continue
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_, werr := f.Write(data)
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
+			_ = os.Remove(filepath.Join(s.recordDir, name))
+			writeJSONError(w, http.StatusInternalServerError, "could not write photo")
+			return
+		}
+		break
+	}
+	writeJSON(w, http.StatusCreated, recordingItem{
+		Name:      name,
+		SizeBytes: int64(len(data)),
+		ModTime:   time.Now().Format(time.RFC3339),
+	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

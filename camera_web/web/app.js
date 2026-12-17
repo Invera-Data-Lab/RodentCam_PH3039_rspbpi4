@@ -1,4 +1,38 @@
 (() => {
+  // ---- Login session ------------------------------------------------------
+  // If the session expires or is revoked, any API call returns 401: send the
+  // user to the login page once, then come back here.
+  const rawFetch = window.fetch.bind(window);
+  let redirectingToLogin = false;
+  window.fetch = async (input, init) => {
+    const res = await rawFetch(input, init);
+    const url = typeof input === "string" ? input : input.url;
+    if (res.status === 401 && url.startsWith("/api/") && !redirectingToLogin) {
+      redirectingToLogin = true;
+      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    }
+    return res;
+  };
+
+  (async () => {
+    try {
+      const res = await rawFetch("/api/me");
+      if (!res.ok) return;
+      const me = await res.json();
+      if (!me.user) return; // login not enabled on this Pi
+      document.getElementById("userName").textContent = me.user;
+      document.getElementById("userBox").classList.remove("hidden");
+    } catch { /* offline: header just stays without the user box */ }
+  })();
+
+  document.getElementById("btnLogout").addEventListener("click", async () => {
+    try {
+      await rawFetch("/api/logout", { method: "POST" });
+    } finally {
+      location.replace("/login");
+    }
+  });
+
   // Top header & module tabs
   const statusDot = document.getElementById("statusDot");
   const hostLabel = document.getElementById("hostLabel");
@@ -87,7 +121,7 @@
   const gpsFixChip = document.getElementById("gpsFixChip");
   const btnCopyCoords = document.getElementById("btnCopyCoords");
   const osmExternalLink = document.getElementById("osmExternalLink");
-  const osmFrame = document.getElementById("osmFrame");
+  const osmMapEl = document.getElementById("osmMap");
   const mapPlaceholder = document.getElementById("mapPlaceholder");
   const mapPhTitle = document.getElementById("mapPhTitle");
   const mapPhSub = document.getElementById("mapPhSub");
@@ -147,7 +181,13 @@
   let recStartedAt = null;
   let recTimerHandle = null;
   let lastSnapUrl = null;
-  let lastMapKey = "";
+  // Leaflet map: created once on the first GPS fix, then only the marker moves
+  // (no iframe reloads, no re-render of the whole map on every 6 s poll).
+  let gpsMap = null;
+  let gpsMarker = null;
+  let lastMarkerLatLng = null;
+  let hadGpsFix = false;
+  let lastSmsKey = "";
   let lastCoordsText = "";
 
   function toast(msg, isError = false) {
@@ -195,7 +235,11 @@
       v.classList.toggle("active", v.id === `view-${name}`);
     });
     if (name === "sensor") pollSensor();
-    if (name === "gsm") pollGSM();
+    if (name === "gsm") {
+      // The map was laid out while this tab was hidden; re-measure it.
+      if (gpsMap) setTimeout(() => gpsMap.invalidateSize(), 0);
+      pollGSM();
+    }
     if (name === "audiomoth") pollAudioMoth();
   }
 
@@ -432,7 +476,7 @@
       const res = await fetch("/api/recordings");
       const items = await res.json();
       if (!items.length) {
-        recordingsList.innerHTML = `<p class="empty-note">No recordings yet. Switch to VIDEO mode and press the red shutter button to record.</p>`;
+        recordingsList.innerHTML = `<p class="empty-note">No photos or videos yet. Press the shutter in PHOTO or VIDEO mode; files are saved on the Pi in /var/lib/rodentcam/recordings.</p>`;
         return;
       }
       recordingsList.innerHTML = "";
@@ -465,7 +509,10 @@
     }
   }
 
-  function takeSnapshot() {
+  // Take a snapshot of the live frame and save it on the Pi
+  // (/var/lib/rodentcam/recordings, next to the videos). It then appears in
+  // the Clips list, where "Save" downloads it to this device.
+  async function takeSnapshot() {
     if (!video.videoWidth || !video.videoHeight) {
       toast("No live frame yet", true);
       return;
@@ -481,11 +528,21 @@
     thumbImg.src = dataUrl;
     thumbImg.classList.remove("hidden");
     thumbPlaceholder.classList.add("hidden");
-    const link = document.createElement("a");
-    link.download = `rodentcam_${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`;
-    link.href = dataUrl;
-    link.click();
-    toast("Snapshot captured");
+
+    try {
+      const blob = await (await fetch(dataUrl)).blob();
+      const res = await fetch("/api/photos", {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg" },
+        body: blob,
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      const item = await res.json();
+      toast(`Photo saved on Pi: ${item.name}`);
+      loadRecordings();
+    } catch (err) {
+      toast(`Could not save photo on Pi: ${err.message}`, true);
+    }
   }
 
   async function toggleRecord() {
@@ -676,6 +733,36 @@
   // =========================================================================
   // VIEW 3: WAVESHARE SIM868 GSM + GPS (OPENSTREETMAP) + SMS TESTER
   // =========================================================================
+  // Show (lat, lon) on the map without reloading it. The map is built on the
+  // first call; later calls move the marker only when the position actually
+  // changed, and pan only when the marker would leave the visible area, so a
+  // user's own zoom/pan is kept.
+  const MARKER_MOVE_MIN_M = 1; // ignore sub-metre GPS jitter
+  function updateGpsMap(lat, lon) {
+    if (typeof L === "undefined") return; // Leaflet failed to load
+    const ll = L.latLng(lat, lon);
+
+    if (!gpsMap) {
+      gpsMap = L.map(osmMapEl, { zoomControl: true, attributionControl: true }).setView(ll, 17);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        // OSM blocks tile requests that carry no Referer (HTTP 403 "access blocked").
+        referrerPolicy: "strict-origin-when-cross-origin",
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      }).addTo(gpsMap);
+      gpsMarker = L.marker(ll, { title: "Pi GPS position" }).addTo(gpsMap);
+      lastMarkerLatLng = ll;
+      // The container may have been hidden until now; let Leaflet measure it.
+      setTimeout(() => gpsMap.invalidateSize(), 0);
+      return;
+    }
+
+    if (lastMarkerLatLng && gpsMap.distance(lastMarkerLatLng, ll) < MARKER_MOVE_MIN_M) return;
+    gpsMarker.setLatLng(ll);
+    lastMarkerLatLng = ll;
+    if (!gpsMap.getBounds().pad(-0.2).contains(ll)) gpsMap.panTo(ll);
+  }
+
   function renderGSM(g) {
     if (!g) return;
     gsmDevChip.textContent = g.device || "/dev/ttyUSB0";
@@ -739,26 +826,27 @@
       gpsLat.textContent = lat.toFixed(6);
       gpsLon.textContent = lon.toFixed(6);
       lastCoordsText = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+      hadGpsFix = true;
 
-      const delta = 0.004;
-      const bbox = `${(lon - delta).toFixed(6)},${(lat - delta).toFixed(6)},${(lon + delta).toFixed(6)},${(lat + delta).toFixed(6)}`;
-      const mapKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
-      if (mapKey !== lastMapKey) {
-        lastMapKey = mapKey;
-        osmFrame.src = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${lat.toFixed(6)}%2C${lon.toFixed(6)}`;
-      }
-      osmFrame.classList.remove("hidden");
+      osmMapEl.classList.remove("hidden");
       mapPlaceholder.classList.add("hidden");
+      updateGpsMap(lat, lon);
       osmExternalLink.href = `https://www.openstreetmap.org/?mlat=${lat.toFixed(6)}&mlon=${lon.toFixed(6)}#map=17/${lat.toFixed(6)}/${lon.toFixed(6)}`;
       osmExternalLink.classList.remove("hidden");
       btnCopyCoords.classList.remove("hidden");
+    } else if (hadGpsFix && gpsMap) {
+      // Fix dropped (e.g. a cloud or a hand over the antenna): keep the map and
+      // the last known position on screen instead of blanking it.
+      gpsDot.className = gps.powered ? "sensor-dot warn" : "sensor-dot";
+      gpsFixChip.textContent = gps.powered ? "NO FIX · LAST KNOWN" : "OFFLINE · LAST KNOWN";
+      gpsFixChip.className = "chip warn";
     } else {
       gpsDot.className = gps.powered ? "sensor-dot warn" : "sensor-dot";
       gpsFixChip.textContent = gps.powered ? "ACQUIRING" : "OFFLINE";
       gpsFixChip.className = `chip ${gps.powered ? "warn" : ""}`;
       gpsLat.textContent = "—";
       gpsLon.textContent = "—";
-      osmFrame.classList.add("hidden");
+      osmMapEl.classList.add("hidden");
       mapPlaceholder.classList.remove("hidden");
       osmExternalLink.classList.add("hidden");
       btnCopyCoords.classList.add("hidden");
@@ -768,8 +856,12 @@
       mapPhSub.textContent = "Place the GPS antenna near a window or outdoors for a clear view of the sky (1–3 min cold start).";
     }
 
-    // Recent SMS history
+    // Recent SMS history: only rebuild the list when it actually changed,
+    // so it does not flicker on every poll.
     const list = Array.isArray(g.recentSms) ? g.recentSms : [];
+    const smsKey = JSON.stringify(list);
+    if (smsKey === lastSmsKey) return;
+    lastSmsKey = smsKey;
     if (!list.length) {
       smsHistory.innerHTML = `<p class="empty-note">No test SMS sent during this session.</p>`;
     } else {
@@ -781,10 +873,21 @@
         const statusTxt = item.success
           ? `Sent (${item.words}w${item.reference ? `, ref ${item.reference}` : ""})`
           : `Failed: ${item.error || "error"}`;
-        div.innerHTML = `
-          <div class="sms-item-top"><span>To: ${item.to}</span><span>${ts}</span></div>
-          <div class="sms-item-msg">${item.message}</div>
-          <div class="sms-item-meta">${statusTxt}</div>`;
+        // Build with textContent: number and message are user input.
+        const top = document.createElement("div");
+        top.className = "sms-item-top";
+        const toSpan = document.createElement("span");
+        toSpan.textContent = `To: ${item.to ?? ""}`;
+        const tsSpan = document.createElement("span");
+        tsSpan.textContent = ts;
+        top.append(toSpan, tsSpan);
+        const msg = document.createElement("div");
+        msg.className = "sms-item-msg";
+        msg.textContent = item.message ?? "";
+        const meta = document.createElement("div");
+        meta.className = "sms-item-meta";
+        meta.textContent = statusTxt;
+        div.append(top, msg, meta);
         smsHistory.appendChild(div);
       }
     }
