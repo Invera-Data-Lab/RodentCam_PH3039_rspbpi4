@@ -35,6 +35,10 @@
           <span class="nav-dot" id="navDotAudio"></span>
           <span>AudioMoth</span>
         </button>
+        <button type="button" class="nav-pill" data-view="system">
+          <span class="nav-dot" id="navDotSystem"></span>
+          <span>System</span>
+        </button>
       </nav>
 
       <div class="header-right">
@@ -659,10 +663,162 @@
         </aside>
       </div>
     </main>
+
+    <!-- SYSTEM: dashboard of both systems, logs, config, mode switch -->
+    <main class="view" id="view-system">
+      <div class="sys-tabs" role="tablist">
+        <button type="button" class="sys-tab active" data-sys="dashboard">Dashboard</button>
+        <button type="button" class="sys-tab" data-sys="logs">Logs</button>
+        <button type="button" class="sys-tab" data-sys="config">Config</button>
+      </div>
+
+      <div class="sys-panel active" id="sys-dashboard">
+        <section class="white-card">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="sensor-dot" id="sysModeDot"></span>
+              <span class="card-title">MODE</span>
+              <span class="chip" id="sysModeChip">—</span>
+            </div>
+            <div class="sys-mode-btns">
+              <button type="button" class="btn-soft-sm" id="btnModeDemo">Demo mode</button>
+              <button type="button" class="btn-soft-sm" id="btnModeMonitoring">Monitoring mode</button>
+            </div>
+          </div>
+          <p class="sys-note">
+            The camera and the SIM868 modem can only be used by one program at a time.
+            <strong>Demo</strong>: this console uses them (live camera, GPS, SMS test).
+            <strong>Monitoring</strong>: Rodent-client records and uploads to the project server; this console only shows its status.
+            The chosen mode is kept after a reboot.
+          </p>
+        </section>
+
+        <section class="white-card">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="sensor-dot" id="hlDot"></span>
+              <span class="card-title">RASPBERRY PI HEALTH</span>
+              <span class="chip" id="hlPower">—</span>
+            </div>
+            <span class="kpi-sub" id="hlUpdated">—</span>
+          </div>
+          <div class="hl-tiles">
+            <div class="kpi-box"><span class="kpi-label">CPU USAGE</span><span class="kpi-value" id="hlCpu">--<small>%</small></span><span class="kpi-sub" id="hlCpuSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">CPU TEMPERATURE</span><span class="kpi-value" id="hlTemp">--<small>°C</small></span><span class="kpi-sub" id="hlTempSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">CPU SPEED</span><span class="kpi-value" id="hlFreq">--<small>MHz</small></span><span class="kpi-sub" id="hlFreqSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">MEMORY</span><span class="kpi-value" id="hlMem">--<small>%</small></span><span class="kpi-sub" id="hlMemSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">LOAD (1 / 5 / 15 MIN)</span><span class="kpi-value small-val" id="hlLoad">—</span><span class="kpi-sub" id="hlLoadSub">—</span></div>
+            <div class="kpi-box"><span class="kpi-label">UPTIME</span><span class="kpi-value small-val" id="hlUptime">—</span><span class="kpi-sub" id="hlSwap">—</span></div>
+          </div>
+          <div class="hl-charts">
+            <figure class="hl-chart" data-metric="cpu" data-unit="%" data-min="0" data-max="100">
+              <figcaption><span>CPU usage</span><span class="hl-now" id="hlCpuNow">—</span></figcaption>
+              <svg class="hl-svg" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="CPU usage, last 15 minutes"></svg>
+              <div class="hl-tip hidden"></div>
+            </figure>
+            <figure class="hl-chart" data-metric="temp" data-unit="°C" data-min="30" data-max="90">
+              <figcaption><span>CPU temperature</span><span class="hl-now" id="hlTempNow">—</span></figcaption>
+              <svg class="hl-svg" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="CPU temperature, last 15 minutes"></svg>
+              <div class="hl-tip hidden"></div>
+            </figure>
+            <figure class="hl-chart" data-metric="mem" data-unit="%" data-min="0" data-max="100">
+              <figcaption><span>Memory used</span><span class="hl-now" id="hlMemNow">—</span></figcaption>
+              <svg class="hl-svg" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="Memory used, last 15 minutes"></svg>
+              <div class="hl-tip hidden"></div>
+            </figure>
+          </div>
+          <p class="sys-note hl-range">Last 15 minutes, every 5 s. Hover a chart for exact values.</p>
+          <div class="hl-disks" id="hlDisks"></div>
+        </section>
+
+        <div class="sys-grid">
+          <section class="white-card">
+            <div class="card-head"><div class="card-title-wrap"><span class="card-title">SERVICES</span></div></div>
+            <div id="sysServices"><p class="empty-note">Loading…</p></div>
+          </section>
+
+          <section class="white-card">
+            <div class="card-head">
+              <div class="card-title-wrap"><span class="card-title">RODENT-CLIENT (MONITORING)</span><span class="chip" id="sysPipeChip">—</span></div>
+              <a class="text-btn" id="sysPipeLink" target="_blank" rel="noopener">Open its dashboard ↗</a>
+            </div>
+            <p class="banner-warn hidden" id="sysPipeError"></p>
+            <div class="kpi-row">
+              <div class="kpi-box"><span class="kpi-label">OUTBOX</span><span class="kpi-value" id="sysOutbox">--</span><span class="kpi-sub" id="sysOutboxSize">waiting to upload</span></div>
+              <div class="kpi-box"><span class="kpi-label">UPLOADED</span><span class="kpi-value" id="sysUploaded">--</span><span class="kpi-sub" id="sysUploadedSize">sent to server</span></div>
+              <div class="kpi-box"><span class="kpi-label">FAILED</span><span class="kpi-value" id="sysFailed">--</span><span class="kpi-sub" id="sysFailedSize">need attention</span></div>
+            </div>
+            <div class="kv-grid">
+              <div class="kv-row"><span>GSM signal</span><strong id="sysSignal">—</strong></div>
+              <div class="kv-row"><span>Modem</span><strong id="sysModem">—</strong></div>
+              <div class="kv-row"><span>SIM</span><strong id="sysSim">—</strong></div>
+            </div>
+          </section>
+        </div>
+
+        <section class="white-card">
+          <div class="card-head"><div class="card-title-wrap"><span class="card-title">LATEST CAPTURES</span><span class="chip" id="sysCapCount">0</span></div></div>
+          <div class="sys-captures" id="sysCaptures"><p class="empty-note">No captures yet. Rodent-client saves images here when it sees motion in monitoring mode.</p></div>
+        </section>
+
+        <section class="white-card">
+          <div class="card-head"><div class="card-title-wrap"><span class="card-title">REMOTE ACCESS</span></div></div>
+          <div class="kv-grid sys-remote">
+            <div class="kv-row"><span>SSH (Tailscale)</span><strong><code id="sysSsh">—</code></strong></div>
+            <div class="kv-row"><span>This console</span><strong><code id="sysConsoleUrl">—</code></strong></div>
+            <div class="kv-row"><span>Rodent-client dashboard</span><strong><code id="sysPipeUrl">—</code></strong></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="sys-panel" id="sys-logs">
+        <section class="white-card">
+          <div class="card-head">
+            <div class="card-title-wrap"><span class="card-title">LOG OUTPUT</span></div>
+            <div class="sys-log-controls">
+              <select id="logSource" aria-label="Log source"></select>
+              <select id="logLines" aria-label="Lines">
+                <option value="50">50 lines</option>
+                <option value="100" selected>100 lines</option>
+                <option value="300">300 lines</option>
+                <option value="1000">1000 lines</option>
+              </select>
+              <button type="button" class="btn-soft-sm" id="btnLogRefresh" title="Refresh">↻</button>
+              <label class="sys-switch"><input type="checkbox" id="logAuto" checked /> Auto</label>
+            </div>
+          </div>
+          <pre class="sys-log" id="logOut">Loading…</pre>
+        </section>
+      </div>
+
+      <div class="sys-panel" id="sys-config">
+        <section class="white-card">
+          <div class="card-head">
+            <div class="card-title-wrap"><span class="card-title">CONSOLE CONFIG</span><span class="chip" id="cfgFile">console.json</span></div>
+          </div>
+          <p class="sys-note">Empty fields use the built-in defaults (shown as placeholders). Saving restarts the console for a few seconds.</p>
+          <form id="cfgForm" class="sys-form">
+            <label>SIM phone number<input name="simNumber" placeholder="" inputmode="tel" /></label>
+            <label>SIM868 modem device<input name="gsmDevice" placeholder="" /></label>
+            <label>I2C bus (SHT45)<input name="i2cBus" placeholder="" /></label>
+            <label>SHT45 address<input name="sht45Addr" placeholder="" /></label>
+            <label>Rodent-client folder<input name="pipelineDir" placeholder="" /></label>
+            <label>Rodent-client dashboard URL<input name="pipelineUrl" placeholder="" /></label>
+            <label class="sys-check"><input type="checkbox" name="cameraAutoOn" /> Turn the camera on when the console starts (demo mode)</label>
+            <div class="sys-form-actions">
+              <button type="button" class="btn-soft-sm" id="btnCfgReload">Reload</button>
+              <button type="submit" class="btn-soft-sm sys-primary" id="btnCfgSave">Save &amp; restart</button>
+            </div>
+            <p class="banner-warn hidden" id="cfgMsg"></p>
+          </form>
+        </section>
+      </div>
+    </main>
   </div>
 
   <div id="toast" class="toast hidden"></div>
   <script src="/diagnosis/vendor/leaflet/leaflet.js"></script>
   <script src="/diagnosis/app.js"></script>
+  <script src="/diagnosis/system.js"></script>
 </body>
 </html>

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,6 +24,7 @@ import (
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/audiomoth"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/camera"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/gsm"
+	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/pipeline"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sensor"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sysinfo"
 )
@@ -41,6 +43,11 @@ type appServer struct {
 	sensorMon    *sensor.Monitor
 	gsmMon       *gsm.Monitor
 	audioMon     *audiomoth.Monitor
+	pipe         *pipeline.Client
+	health       *sysinfo.Sampler
+
+	consoleCfgFile string
+	effective      map[string]any
 }
 
 type statusResponse struct {
@@ -70,7 +77,36 @@ func main() {
 	sht45Addr := flag.Uint("sht45-addr", sensor.DefaultSHT45Addr, "I2C 7-bit address for Adafruit SHT45 (default 0x44)")
 	gsmDev := flag.String("gsm-dev", gsm.DefaultDevice, "Serial device for Waveshare SIM868 USB modem")
 	simNumber := flag.String("sim-number", "+94768728494", "SIM card phone number installed in the SIM868 module")
+	pipelineDir := flag.String("pipeline-dir", "/opt/Rodent-client", "Rodent-client install folder (read-only view)")
+	pipelineURL := flag.String("pipeline-url", "http://127.0.0.1:8080", "Rodent-client dashboard URL (read-only view)")
 	flag.Parse()
+
+	// Options saved from the Config tab override the flags.
+	consoleCfgFile := filepath.Join(*dataDir, "console.json")
+	ccfg, err := loadConsoleConfig(consoleCfgFile)
+	if err != nil {
+		log.Printf("warning: ignoring %s: %v", consoleCfgFile, err)
+		ccfg = consoleConfig{}
+	}
+	override := func(dst *string, v string) {
+		if v != "" {
+			*dst = v
+		}
+	}
+	override(simNumber, ccfg.SIMNumber)
+	override(gsmDev, ccfg.GSMDevice)
+	override(i2cBus, ccfg.I2CBus)
+	override(pipelineDir, ccfg.PipelineDir)
+	override(pipelineURL, ccfg.PipelineURL)
+	if ccfg.SHT45Addr != "" {
+		if v, perr := strconv.ParseUint(ccfg.SHT45Addr[2:], 16, 8); perr == nil {
+			*sht45Addr = uint(v)
+		}
+	}
+	if ccfg.CameraAutoOn != nil {
+		*startOn = *ccfg.CameraAutoOn
+	}
+	pipe := pipeline.New(*pipelineDir, *pipelineURL)
 
 	settingsFile := filepath.Join(*dataDir, "settings.json")
 	recordDir := filepath.Join(*dataDir, "recordings")
@@ -98,21 +134,35 @@ func main() {
 	sensorMon.Start(2*time.Second, stopBg)
 
 	gsmMon := gsm.NewMonitor(*gsmDev, *simNumber)
+	// Never touch the modem while Rodent-client's uploader owns it.
+	gsmMon.SetBusyCheck(pipe.ModemBusy)
 	gsmMon.Start(6*time.Second, stopBg)
 
 	audioMon := audiomoth.NewMonitor(audioDir)
 	audioMon.Start(4*time.Second, stopBg)
 
+	// Pi health for the System tab: every 5 s, 15 min of history.
+	health := sysinfo.NewSampler(180, [2]string{"System (SD card)", "/"}, [2]string{"Console data", *dataDir}, [2]string{"Rodent-client", *pipelineDir})
+	health.Start(5*time.Second, stopBg)
+
 	srv := &appServer{
-		cameraOn:     *startOn,
-		settings:     cfg,
-		settingsFile: settingsFile,
-		recordDir:    recordDir,
-		audioDir:     audioDir,
-		mtx:          mtxClient,
-		sensorMon:    sensorMon,
-		gsmMon:       gsmMon,
-		audioMon:     audioMon,
+		cameraOn:       *startOn,
+		settings:       cfg,
+		settingsFile:   settingsFile,
+		recordDir:      recordDir,
+		audioDir:       audioDir,
+		mtx:            mtxClient,
+		sensorMon:      sensorMon,
+		gsmMon:         gsmMon,
+		audioMon:       audioMon,
+		pipe:           pipe,
+		health:         health,
+		consoleCfgFile: consoleCfgFile,
+		effective: map[string]any{
+			"simNumber": *simNumber, "gsmDevice": *gsmDev, "i2cBus": *i2cBus,
+			"sht45Addr": fmt.Sprintf("0x%02x", *sht45Addr), "pipelineDir": *pipelineDir,
+			"pipelineUrl": *pipelineURL, "cameraAutoOn": *startOn,
+		},
 	}
 
 	// Best-effort initial sync with MediaMTX (retries briefly in case MediaMTX is still booting)
@@ -160,6 +210,10 @@ func (s *appServer) initialSync() {
 		on := s.cameraOn
 		cfg := s.settings
 		s.mu.RUnlock()
+		if on && s.pipe.RecorderActive() {
+			log.Printf("camera left off: in use by Rodent-client recorder")
+			on = false
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		err := s.mtx.ApplyConfig(ctx, on, cfg)
@@ -196,6 +250,7 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 			s.serveIndex(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		http.StripPrefix("/diagnosis/", staticHandler).ServeHTTP(w, r)
 	})
 
@@ -211,6 +266,12 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/audiomoth/record", s.handleAudioMothRecord)
 	mux.HandleFunc("/api/audiomoth/files/", s.handleAudioMothFile)
 	mux.HandleFunc("/api/camera/power", s.handlePower)
+	mux.HandleFunc("/api/system", s.handleSystem)
+	mux.HandleFunc("/api/metrics", s.handleMetrics)
+	mux.HandleFunc("/api/pipeline/captures/", s.handlePipelineCapture)
+	mux.HandleFunc("/api/logs", s.handleLogs)
+	mux.HandleFunc("/api/mode", s.handleMode)
+	mux.HandleFunc("/api/console-config", s.handleConsoleConfig)
 	mux.HandleFunc("/api/settings", s.handleSettings)
 	mux.HandleFunc("/api/settings/reset", s.handleResetSettings)
 	mux.HandleFunc("/api/whep", s.handleWHEP)
@@ -227,6 +288,8 @@ func (s *appServer) serveIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Revalidate every time so a new deployment shows up without a hard refresh.
+	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(data)
 }
 
@@ -389,6 +452,11 @@ func (s *appServer) handlePower(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+
+	if req.Enabled && s.pipe.RecorderActive() {
+		writeJSONError(w, http.StatusConflict, "Camera in use by Rodent-client recorder (monitoring mode). Switch to demo mode on the System tab first.")
 		return
 	}
 

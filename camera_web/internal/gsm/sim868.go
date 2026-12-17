@@ -60,6 +60,7 @@ type Status struct {
 	GPS             GPSInfo     `json:"gps"`
 	UpdatedAt       string      `json:"updatedAt,omitempty"`
 	Error           string      `json:"error,omitempty"`
+	InUse           bool        `json:"inUse,omitempty"` // modem owned by another program; not polled
 	RecentSMS       []SMSRecord `json:"recentSms,omitempty"`
 }
 
@@ -271,6 +272,24 @@ type Monitor struct {
 	status       Status
 	recentSMS    []SMSRecord
 	gnssInitDone bool
+
+	// busy, if set, reports that another program owns the modem (e.g. the
+	// Rodent-client uploader). While busy, the monitor never opens the serial
+	// port: two programs sending AT commands on one line corrupt each other.
+	busy func() (bool, string)
+}
+
+// SetBusyCheck installs a check that, while it returns true, keeps the
+// monitor off the serial port. reason is shown to the user.
+func (m *Monitor) SetBusyCheck(f func() (busy bool, reason string)) {
+	m.busy = f
+}
+
+func (m *Monitor) isBusy() (bool, string) {
+	if m.busy == nil {
+		return false, ""
+	}
+	return m.busy()
 }
 
 func NewMonitor(device, simNumber string) *Monitor {
@@ -320,6 +339,19 @@ func (m *Monitor) Snapshot() Status {
 
 // PollOnce queries the SIM868 over serial and updates cached diagnostics.
 func (m *Monitor) PollOnce() {
+	if busy, reason := m.isBusy(); busy {
+		m.stateMu.Lock()
+		m.status = Status{
+			Device:     m.device,
+			SIMNumber:  m.simNumber,
+			SignalRSSI: 99,
+			UpdatedAt:  time.Now().Format(time.RFC3339),
+			Error:      reason,
+			InUse:      true,
+		}
+		m.stateMu.Unlock()
+		return
+	}
 	m.serialMu.Lock()
 	st := m.pollLocked()
 	m.serialMu.Unlock()
@@ -334,6 +366,10 @@ func (m *Monitor) SendSMS(to, msg string) (SMSRecord, error) {
 	cleanTo, cleanMsg, words, err := ValidateSMS(to, msg)
 	if err != nil {
 		return SMSRecord{}, err
+	}
+
+	if busy, reason := m.isBusy(); busy {
+		return SMSRecord{}, fmt.Errorf("%s", reason)
 	}
 
 	m.serialMu.Lock()

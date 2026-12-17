@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for demo/monitoring mode switch requests from the diagnosis console
+
+[Path]
+PathExists=/var/lib/rodentcam/mode-request
+Unit=rodentcam-mode-request.service
+
+[Install]
+WantedBy=multi-user.target

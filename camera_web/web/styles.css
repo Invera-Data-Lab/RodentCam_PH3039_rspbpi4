@@ -730,3 +730,82 @@ input[type="range"]::-moz-range-thumb {
   .mode-switch { flex-direction: row; }
   .kpi-row, .kv-grid { grid-template-columns: 1fr; }
 }
+
+/* ===== System tab: Dashboard / Logs / Config ===== */
+.sys-tabs { display: flex; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.sys-tab {
+  border: none; background: transparent; padding: 10px 16px; font-size: 0.86rem; font-weight: 600;
+  color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.sys-tab.active { color: var(--ink); border-bottom-color: var(--blue); }
+.sys-panel { display: none; }
+.sys-panel.active { display: block; }
+.sys-panel .white-card { margin-bottom: 16px; }
+.sys-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .sys-grid { grid-template-columns: 1fr; } }
+.sys-note { font-size: 0.8rem; color: var(--muted); line-height: 1.5; margin: 4px 0 0; }
+.sys-note strong { color: var(--ink); }
+.sys-mode-btns { display: flex; gap: 8px; }
+.sys-mode-btns .btn-soft-sm.current { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+.sys-svc { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--hairline); font-size: 0.84rem; }
+.sys-svc:last-child { border-bottom: none; }
+.sys-svc small { color: var(--subtle); display: block; font-size: 0.72rem; }
+.sys-badge { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); border: 1px solid var(--border); }
+.sys-badge.ok { color: var(--green); border-color: rgba(22, 163, 74, 0.3); background: rgba(22, 163, 74, 0.08); }
+.sys-badge.err { color: var(--red); border-color: rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.08); }
+.sys-captures { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.sys-cap { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface-soft); text-decoration: none; color: var(--ink); }
+.sys-cap img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: #000; }
+.sys-cap div { padding: 6px 8px; font-size: 0.7rem; line-height: 1.35; }
+.sys-cap small { color: var(--muted); }
+.sys-remote code { font-size: 0.78rem; }
+.sys-log-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sys-log-controls select, .sys-form input:not([type="checkbox"]) {
+  border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; font-size: 0.8rem; background: var(--surface); color: var(--ink);
+}
+.sys-switch { font-size: 0.8rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.sys-log {
+  margin: 0; background: #1e1e1e; color: #d4d4d4; border-radius: 12px; padding: 14px; height: 480px; overflow: auto;
+  font: 0.76rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all;
+}
+.sys-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin-top: 12px; }
+@media (max-width: 700px) { .sys-form { grid-template-columns: 1fr; } }
+.sys-form label { display: flex; flex-direction: column; gap: 6px; font-size: 0.78rem; font-weight: 600; color: var(--ink); }
+.sys-form .sys-check { flex-direction: row; align-items: center; grid-column: 1 / -1; font-weight: 500; }
+.sys-form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.sys-primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+.sys-form .banner-warn { grid-column: 1 / -1; }
+
+/* ===== System tab: Raspberry Pi health ===== */
+.hl-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
+@media (max-width: 1100px) { .hl-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .hl-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hl-tiles .kpi-sub.ok { color: var(--green); }
+.hl-tiles .kpi-sub.warn { color: #b45309; }
+.hl-tiles .kpi-sub.err { color: var(--red); }
+.hl-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+@media (max-width: 900px) { .hl-charts { grid-template-columns: 1fr; } }
+.hl-chart { position: relative; margin: 0; padding: 10px 12px 8px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface-soft); }
+.hl-chart figcaption { display: flex; justify-content: space-between; font-size: 0.74rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.hl-now { color: var(--ink); font-variant-numeric: tabular-nums; }
+.hl-svg { width: 100%; height: 64px; display: block; overflow: visible; cursor: crosshair; }
+.hl-svg .hl-grid { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.hl-svg .hl-area { fill: var(--blue-soft); }
+.hl-svg .hl-line { fill: none; stroke: var(--blue); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.hl-svg .hl-cross { stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; stroke-dasharray: 3 3; }
+.hl-tip {
+  position: absolute; top: 4px; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+  background: var(--ink); color: #fff; font-size: 0.72rem; padding: 4px 8px; border-radius: 8px; font-variant-numeric: tabular-nums;
+}
+.hl-range { margin-top: 8px; }
+.hl-disks { display: grid; gap: 10px; margin-top: 12px; }
+.hl-disk-row { display: grid; grid-template-columns: 180px 1fr auto; align-items: center; gap: 12px; font-size: 0.8rem; }
+.hl-disk-row small { color: var(--subtle); display: block; font-size: 0.7rem; }
+.hl-bar { height: 8px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.hl-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--blue); }
+.hl-bar.warn > span { background: var(--amber); }
+.hl-bar.err > span { background: var(--red); }
+.hl-disk-val { font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.hl-disk-val small { display: inline; color: var(--muted); }
+.chip.err-chip { color: var(--red); border-color: rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.08); }
+.sys-captures .empty-note { grid-column: 1 / -1; }
