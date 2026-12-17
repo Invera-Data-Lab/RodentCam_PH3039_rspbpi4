@@ -45,7 +45,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           main_sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          last_sha=$(gh api "repos/$REPO/commits/pi-latest" --jq .sha 2>/dev/null || echo none)
+          # Before the first release the tag does not exist: gh prints the API
+          # error on stdout, so only accept a real 40-character commit id.
+          last_sha=$(gh api "repos/$REPO/commits/pi-latest" --jq .sha 2>/dev/null || true)
+          [[ "$last_sha" =~ ^[0-9a-f]{40}$ ]] || last_sha=none
           echo "sha=$main_sha" >> "$GITHUB_OUTPUT"
           if [ "$main_sha" = "$last_sha" ]; then
             echo "pi-latest is already at main ($main_sha); nothing to do."
