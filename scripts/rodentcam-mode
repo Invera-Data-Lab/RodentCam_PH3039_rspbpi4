@@ -75,7 +75,13 @@ public_url() {
   tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print("https://" + json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true
 }
 
-funnel_is_on() { have_tailscale && tailscale funnel status 2>/dev/null | grep -q "Funnel on"; }
+# Capture first: `... | grep -q` closes the pipe early and, with pipefail,
+# would report "off" even when Funnel is on.
+funnel_is_on() {
+  have_tailscale || return 1
+  local out; out="$(tailscale funnel status 2>/dev/null || true)"
+  [[ "$out" == *"Funnel on"* ]]
+}
 
 show_status() {
   echo "Mode: $(cat "$MODE_FILE" 2>/dev/null || echo unknown)"
