@@ -14,7 +14,7 @@ Everything works **headlessly** (no micro-HDMI cable or external monitor require
 ├── flash_tui/       # Cross-platform Rust TUI to flash & pre-configure Wi-Fi + SSH on microSD
 ├── camera_web/      # Lightweight Go + MediaMTX Diagnosis Console (http://<pi-ip>/diagnosis)
 │   └── deploy/      # One-command deploy scripts for Windows (.ps1) and Linux/macOS (.sh)
-├── scripts/         # SSH key setup & Pi user account helpers (Linux/macOS)
+├── scripts/         # SSH key, user account & unit setup helpers (Linux/macOS)
 ├── LICENSE          # MIT License
 └── README.md
 ```
@@ -246,6 +246,13 @@ ssh sl-01        # from now on, no password
 ```
 The new password is hashed on your computer, so it never appears on a command line or in the Pi's logs. Running the script again for an existing user updates its groups, password and key. For automation, set `PI_USER_PASSWORD` (and `ADMIN_SUDO_PASSWORD` if the admin's `sudo` asks for one).
 
+**Prepare the unit (hostname, locale, optional Tailscale)** — sets the hostname to the device ID and keeps it across reboots (cloud-init would otherwise reset it from `user-data`), installs the `en_US.UTF-8` locale so SSH from macOS stops printing locale warnings, and with `--tailscale` joins your tailnet with Tailscale SSH (it prints a link to approve the Pi):
+```bash
+./setup_unit.sh sentinel@192.168.1.11 sl-01 --tailscale
+ssh sentinel@sl-01           # from anywhere, once your computer is on the same tailnet
+```
+Tailscale remote access needs normal internet on the Pi (Ethernet/Wi-Fi); it does not work over the SIM868 2G link. In the Tailscale admin console, use **Disable key expiry** on each unit so it does not drop off after 180 days.
+
 **Removing the old account afterwards:** the diagnosis services run as the user that deployed them. Before deleting that user, re-run the Step 4 deploy as the new user (it rewrites `User=` in both services), or point the services at the new user by hand:
 ```bash
 sudo sed -i 's/^User=rodentcam$/User=sentinel/; s/^Group=rodentcam$/Group=sentinel/' \
@@ -287,6 +294,42 @@ cd camera_web/deploy
 ### Open the Dashboard
 In any browser (laptop or phone on the same network), open:
 - **`http://<PI_IP>/diagnosis`** (for example `http://10.42.0.70/diagnosis`, `http://192.168.137.50/diagnosis`, or `http://raspbpi4.local/diagnosis`)
+
+---
+
+### Optional — Public HTTPS with Login (Tailscale Funnel + Caddy)
+
+Your ISP may use carrier-grade NAT (router WAN address in `100.64.0.0/10`), so router port forwarding cannot make the Pi public. Tailscale Funnel can, and Caddy terminates TLS on the Pi.
+
+1. **Turn on the login** (otherwise the public console is open to anyone): set a username/password for `rodentcam-web`:
+   ```bash
+   sudo mkdir -p /etc/systemd/system/rodentcam-web.service.d
+   printf '[Service]\nEnvironment=RODENTCAM_USER=admin\nEnvironment=RODENTCAM_PASSWORD=change-me\n' | \
+     sudo tee /etc/systemd/system/rodentcam-web.service.d/password.conf >/dev/null
+   sudo chmod 600 /etc/systemd/system/rodentcam-web.service.d/password.conf
+   sudo systemctl daemon-reload && sudo systemctl restart rodentcam-web
+   ```
+   The console then shows a **sign-in page** and a **Log out** button. Sessions are JWT cookies (12 h, HttpOnly, SameSite=Strict, Secure over HTTPS); 5 wrong passwords lock logins for 2 minutes.
+2. **Install Caddy** (official repo, latest stable): see <https://caddyserver.com/docs/install#debian-ubuntu-raspbian>.
+3. **Let Caddy use the Tailscale certificate, and configure it** with [`camera_web/deploy/caddy/Caddyfile`](camera_web/deploy/caddy/Caddyfile):
+   ```bash
+   echo TS_PERMIT_CERT_UID=caddy | sudo tee -a /etc/default/tailscaled && sudo systemctl restart tailscaled
+   HOST=$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+   echo "RODENTCAM_PUBLIC_HOST=$HOST" | sudo tee /etc/default/caddy
+   sudo mkdir -p /etc/systemd/system/caddy.service.d
+   printf '[Service]\nEnvironmentFile=/etc/default/caddy\n' | sudo tee /etc/systemd/system/caddy.service.d/env.conf >/dev/null
+   sudo cp camera_web/deploy/caddy/Caddyfile /etc/caddy/Caddyfile
+   sudo install -d -o caddy -g caddy /var/log/caddy
+   sudo systemctl daemon-reload && sudo systemctl enable --now caddy && sudo systemctl restart caddy
+   ```
+4. **Publish through Funnel** (Funnel must be allowed for the device in the Tailscale admin console):
+   ```bash
+   sudo tailscale funnel --bg --tcp=443 tcp://127.0.0.1:8443
+   tailscale funnel status          # shows the public https://<name>.ts.net address
+   ```
+   Turn it off with `sudo tailscale funnel --tcp=443 off`.
+
+Anyone with the link can reach the sign-in page, and a signed-in user can watch the camera, see GPS, send SMS (SIM credit) and delete recordings — use a strong password.
 
 ---
 
