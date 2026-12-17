@@ -671,6 +671,8 @@
       gpsMap = L.map(osmMapEl, { zoomControl: true, attributionControl: true }).setView(ll, 17);
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
+        // OSM blocks tile requests that carry no Referer (HTTP 403 "access blocked").
+        referrerPolicy: "strict-origin-when-cross-origin",
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
       }).addTo(gpsMap);
       gpsMarker = L.marker(ll, { title: "Pi GPS position" }).addTo(gpsMap);
