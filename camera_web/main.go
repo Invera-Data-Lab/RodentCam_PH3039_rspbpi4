@@ -4,7 +4,10 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -17,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/audiomoth"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/camera"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/gsm"
 	"github.com/Invera-Data-Lab/RodentCam_PH3039_rspbpi4/camera_web/internal/sensor"
@@ -32,9 +36,11 @@ type appServer struct {
 	settings     camera.Settings
 	settingsFile string
 	recordDir    string
+	audioDir     string
 	mtx          *camera.MediaMTXClient
 	sensorMon    *sensor.Monitor
 	gsmMon       *gsm.Monitor
+	audioMon     *audiomoth.Monitor
 }
 
 type statusResponse struct {
@@ -44,6 +50,7 @@ type statusResponse struct {
 	System        sysinfo.Metrics    `json:"system"`
 	Sensor        sensor.Status      `json:"sensor"`
 	GSM           gsm.Status         `json:"gsm"`
+	AudioMoth     audiomoth.Status   `json:"audiomoth"`
 }
 
 type recordingItem struct {
@@ -67,8 +74,12 @@ func main() {
 
 	settingsFile := filepath.Join(*dataDir, "settings.json")
 	recordDir := filepath.Join(*dataDir, "recordings")
+	audioDir := filepath.Join(*dataDir, "audiomoth")
 	if err := os.MkdirAll(recordDir, 0o755); err != nil {
 		log.Printf("warning: could not create recordings dir %s: %v", recordDir, err)
+	}
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		log.Printf("warning: could not create audiomoth dir %s: %v", audioDir, err)
 	}
 
 	cfg, err := camera.LoadSettings(settingsFile)
@@ -89,14 +100,19 @@ func main() {
 	gsmMon := gsm.NewMonitor(*gsmDev, *simNumber)
 	gsmMon.Start(6*time.Second, stopBg)
 
+	audioMon := audiomoth.NewMonitor(audioDir)
+	audioMon.Start(4*time.Second, stopBg)
+
 	srv := &appServer{
 		cameraOn:     *startOn,
 		settings:     cfg,
 		settingsFile: settingsFile,
 		recordDir:    recordDir,
+		audioDir:     audioDir,
 		mtx:          mtxClient,
 		sensorMon:    sensorMon,
 		gsmMon:       gsmMon,
+		audioMon:     audioMon,
 	}
 
 	// Best-effort initial sync with MediaMTX (retries briefly in case MediaMTX is still booting)
@@ -189,11 +205,17 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/gsm", s.handleGSM)
 	mux.HandleFunc("/api/gsm/refresh", s.handleGSMRefresh)
 	mux.HandleFunc("/api/gsm/sms", s.handleGSMSMS)
+	mux.HandleFunc("/api/audiomoth", s.handleAudioMoth)
+	mux.HandleFunc("/api/audiomoth/refresh", s.handleAudioMothRefresh)
+	mux.HandleFunc("/api/audiomoth/sync-time", s.handleAudioMothSyncTime)
+	mux.HandleFunc("/api/audiomoth/record", s.handleAudioMothRecord)
+	mux.HandleFunc("/api/audiomoth/files/", s.handleAudioMothFile)
 	mux.HandleFunc("/api/camera/power", s.handlePower)
 	mux.HandleFunc("/api/settings", s.handleSettings)
 	mux.HandleFunc("/api/settings/reset", s.handleResetSettings)
 	mux.HandleFunc("/api/whep", s.handleWHEP)
 	mux.HandleFunc("/api/whep/", s.handleWHEP)
+	mux.HandleFunc("/api/photos", s.handlePhotoUpload)
 	mux.HandleFunc("/api/recordings", s.handleRecordingsList)
 	mux.HandleFunc("/api/recordings/", s.handleRecordingItem)
 }
@@ -225,6 +247,7 @@ func (s *appServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		System:        sysinfo.Collect(s.recordDir),
 		Sensor:        s.sensorMon.Snapshot(false),
 		GSM:           s.gsmMon.Snapshot(),
+		AudioMoth:     s.audioMon.Snapshot(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -284,6 +307,76 @@ func (s *appServer) handleGSMSMS(w http.ResponseWriter, r *http.Request) {
 		"sent":   true,
 		"record": rec,
 	})
+}
+
+func (s *appServer) handleAudioMoth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.audioMon.Snapshot())
+}
+
+func (s *appServer) handleAudioMothRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.audioMon.PollOnce()
+	writeJSON(w, http.StatusOK, s.audioMon.Snapshot())
+}
+
+func (s *appServer) handleAudioMothSyncTime(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	st, err := s.audioMon.SyncTime()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":  err.Error(),
+			"status": st,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"synced": true,
+		"status": st,
+	})
+}
+
+func (s *appServer) handleAudioMothRecord(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		DurationSec int `json:"durationSec"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.DurationSec <= 0 {
+		req.DurationSec = 4
+	}
+	res, err := s.audioMon.RecordSample(req.DurationSec)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *appServer) handleAudioMothFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/api/audiomoth/files/")
+	if name == "" || strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "..") {
+		http.Error(w, "invalid audio filename", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	http.ServeFile(w, r, filepath.Join(s.audioDir, name))
 }
 
 func (s *appServer) handlePower(w http.ResponseWriter, r *http.Request) {
@@ -478,6 +571,61 @@ func registerAuthRoutes(mux *http.ServeMux, auth *sessionAuth) {
 	mux.HandleFunc("/api/login", auth.handleLogin)
 	mux.HandleFunc("/api/logout", auth.handleLogout)
 	mux.HandleFunc("/api/me", auth.handleMe)
+}
+
+// maxPhotoBytes caps one uploaded snapshot (a 4K JPEG is ~2-4 MB).
+const maxPhotoBytes = 15 << 20
+
+// handlePhotoUpload stores a JPEG snapshot taken in the browser on the Pi,
+// next to the video recordings, as photo_YYYY-MM-DD_HH-MM-SS.jpg, so photos
+// and videos are kept in one place and listed together under Clips.
+func (s *appServer) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxPhotoBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "photo too large or unreadable")
+		return
+	}
+	// JPEG files start with FF D8 FF.
+	if len(data) < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "body must be a JPEG image")
+		return
+	}
+	if err := os.MkdirAll(s.recordDir, 0o755); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	base := "photo_" + time.Now().Format("2006-01-02_15-04-05")
+	name := base + ".jpg"
+	for i := 2; ; i++ { // two shots in the same second must not overwrite
+		f, err := os.OpenFile(filepath.Join(s.recordDir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			name = fmt.Sprintf("%s_%d.jpg", base, i)
+			continue
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_, werr := f.Write(data)
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
+			_ = os.Remove(filepath.Join(s.recordDir, name))
+			writeJSONError(w, http.StatusInternalServerError, "could not write photo")
+			return
+		}
+		break
+	}
+	writeJSON(w, http.StatusCreated, recordingItem{
+		Name:      name,
+		SizeBytes: int64(len(data)),
+		ModTime:   time.Now().Format(time.RFC3339),
+	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
