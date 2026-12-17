@@ -797,3 +797,4 @@ input[type="range"]::-moz-range-thumb {
 .hl-disk-val { font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
 .hl-disk-val small { display: inline; color: var(--muted); }
 .chip.err-chip { color: var(--red); border-color: rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.08); }
+.sys-captures .empty-note { grid-column: 1 / -1; }
