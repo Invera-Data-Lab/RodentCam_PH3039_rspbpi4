@@ -14,7 +14,7 @@ Everything works **headlessly** (no micro-HDMI cable or external monitor require
 ├── flash_tui/       # Cross-platform Rust TUI to flash & pre-configure Wi-Fi + SSH on microSD
 ├── camera_web/      # Lightweight Go + MediaMTX Diagnosis Console (http://<pi-ip>/diagnosis)
 │   └── deploy/      # One-command deploy scripts for Windows (.ps1) and Linux/macOS (.sh)
-├── scripts/         # SSH key setup & Pi user account helpers (Linux/macOS)
+├── scripts/         # SSH key, user account & unit setup helpers (Linux/macOS)
 ├── LICENSE          # MIT License
 └── README.md
 ```
@@ -245,6 +245,13 @@ ssh sl-01        # from now on, no password
 ./create_pi_user.sh sl-01 viewer --no-sudo               # user without admin rights
 ```
 The new password is hashed on your computer, so it never appears on a command line or in the Pi's logs. Running the script again for an existing user updates its groups, password and key. For automation, set `PI_USER_PASSWORD` (and `ADMIN_SUDO_PASSWORD` if the admin's `sudo` asks for one).
+
+**Prepare the unit (hostname, locale, optional Tailscale)** — sets the hostname to the device ID and keeps it across reboots (cloud-init would otherwise reset it from `user-data`), installs the `en_US.UTF-8` locale so SSH from macOS stops printing locale warnings, and with `--tailscale` joins your tailnet with Tailscale SSH (it prints a link to approve the Pi):
+```bash
+./setup_unit.sh sentinel@192.168.1.11 sl-01 --tailscale
+ssh sentinel@sl-01           # from anywhere, once your computer is on the same tailnet
+```
+Tailscale remote access needs normal internet on the Pi (Ethernet/Wi-Fi); it does not work over the SIM868 2G link. In the Tailscale admin console, use **Disable key expiry** on each unit so it does not drop off after 180 days.
 
 **Removing the old account afterwards:** the diagnosis services run as the user that deployed them. Before deleting that user, re-run the Step 4 deploy as the new user (it rewrites `User=` in both services), or point the services at the new user by hand:
 ```bash
