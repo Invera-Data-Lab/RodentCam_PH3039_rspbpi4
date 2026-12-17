@@ -121,9 +121,20 @@ func main() {
 	mux := http.NewServeMux()
 	srv.registerRoutes(mux)
 
+	auth, err := newSessionAuth(os.Getenv("RODENTCAM_USER"), os.Getenv("RODENTCAM_PASSWORD"), *dataDir)
+	if err != nil {
+		log.Fatalf("login setup failed: %v", err)
+	}
+	registerAuthRoutes(mux, auth)
+	if auth != nil {
+		log.Printf("login enabled for user %q (sessions: %s)", auth.user, sessionTTL)
+	} else {
+		log.Printf("WARNING: RODENTCAM_PASSWORD not set; console is open without login")
+	}
+
 	httpServer := &http.Server{
 		Addr:              *addr,
-		Handler:           mux,
+		Handler:           auth.wrap(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -528,6 +539,38 @@ func (s *appServer) handleRecordingItem(w http.ResponseWriter, r *http.Request) 
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// registerAuthRoutes adds /login, /api/login, /api/logout and /api/me.
+// With auth disabled, /login just goes to the console and /api/me says so.
+func registerAuthRoutes(mux *http.ServeMux, auth *sessionAuth) {
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		if auth == nil {
+			http.Redirect(w, r, "/diagnosis", http.StatusFound)
+			return
+		}
+		if _, ok := auth.currentClaims(r); ok {
+			http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusFound)
+			return
+		}
+		page, err := webFS.ReadFile("web/login.html")
+		if err != nil {
+			http.Error(w, "login page missing", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(page)
+	})
+	if auth == nil {
+		mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{"user": nil, "authEnabled": false})
+		})
+		return
+	}
+	mux.HandleFunc("/api/login", auth.handleLogin)
+	mux.HandleFunc("/api/logout", auth.handleLogout)
+	mux.HandleFunc("/api/me", auth.handleMe)
 }
 
 // maxPhotoBytes caps one uploaded snapshot (a 4K JPEG is ~2-4 MB).

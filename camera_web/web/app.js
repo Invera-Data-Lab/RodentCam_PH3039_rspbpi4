@@ -1,4 +1,38 @@
 (() => {
+  // ---- Login session ------------------------------------------------------
+  // If the session expires or is revoked, any API call returns 401: send the
+  // user to the login page once, then come back here.
+  const rawFetch = window.fetch.bind(window);
+  let redirectingToLogin = false;
+  window.fetch = async (input, init) => {
+    const res = await rawFetch(input, init);
+    const url = typeof input === "string" ? input : input.url;
+    if (res.status === 401 && url.startsWith("/api/") && !redirectingToLogin) {
+      redirectingToLogin = true;
+      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    }
+    return res;
+  };
+
+  (async () => {
+    try {
+      const res = await rawFetch("/api/me");
+      if (!res.ok) return;
+      const me = await res.json();
+      if (!me.user) return; // login not enabled on this Pi
+      document.getElementById("userName").textContent = me.user;
+      document.getElementById("userBox").classList.remove("hidden");
+    } catch { /* offline: header just stays without the user box */ }
+  })();
+
+  document.getElementById("btnLogout").addEventListener("click", async () => {
+    try {
+      await rawFetch("/api/logout", { method: "POST" });
+    } finally {
+      location.replace("/login");
+    }
+  });
+
   // Top header & module tabs
   const statusDot = document.getElementById("statusDot");
   const hostLabel = document.getElementById("hostLabel");
