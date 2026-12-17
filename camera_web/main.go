@@ -105,9 +105,16 @@ func main() {
 	mux := http.NewServeMux()
 	srv.registerRoutes(mux)
 
+	auth := newBasicAuth(os.Getenv("RODENTCAM_PASSWORD"))
+	if auth != nil {
+		log.Printf("password login enabled (user %q)", authUser)
+	} else {
+		log.Printf("WARNING: RODENTCAM_PASSWORD not set; console is open without login")
+	}
+
 	httpServer := &http.Server{
 		Addr:              *addr,
-		Handler:           mux,
+		Handler:           auth.wrap(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
