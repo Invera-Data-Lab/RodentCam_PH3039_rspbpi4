@@ -4,29 +4,51 @@ Headless Raspberry Pi 4 setup, microSD flashing tool, and lightweight browser ha
 
 Everything works **headlessly** (no micro-HDMI cable or external monitor required) from **Windows, macOS, or Linux**.
 
+## What runs on the Pi
+
+One Raspberry Pi 4 unit runs **two systems** that share the same camera and SIM868 modem:
+
+| System | What it is | Where |
+|---|---|---|
+| **Diagnosis console** (this repo, `camera_web/`) | Browser console: live camera, GPS/SMS test, SHT45, AudioMoth, Pi health, logs, settings | `/diagnosis` (short route `/console`) |
+| **Rodent-client** (separate repo, maintained by Hammad; our fork adds opt-in sharing) | The monitoring system: records on motion, uploads over 2G to the project server | dashboard on `:8080` (route `/monitor`) |
+
+Only one process can hold the camera or the modem, so they either **share** them ("Both systems running": the console shows the recorder's frame about once a second and takes the uploader's lock for modem commands) or **take turns** ("Smooth video only": full-speed live video, recording paused). See [Running Both Systems at Once](#running-both-systems-at-once-console--rodent-client).
+
 ---
 
 ## Repository Structure
 
 ```text
 .
-├── images/          # Put your Raspberry Pi OS Lite image (.img / .img.xz) here (gitignored)
-├── flash_tui/       # Cross-platform Rust TUI to flash & pre-configure Wi-Fi + SSH on microSD
-├── camera_web/      # Lightweight Go + MediaMTX Web UI (http://<pi-ip>/ and /console)
-│   └── deploy/      # One-command deploy scripts for Windows (.ps1) and Linux/macOS (.sh)
-├── scripts/         # SSH key, user account, unit setup, mode switch & Pi update helpers (Linux/macOS)
-├── LICENSE          # MIT License
+├── images/              # Raspberry Pi OS Lite image (.img / .img.xz) for flash_tui (gitignored)
+├── flash_tui/           # Rust TUI that flashes the microSD and pre-configures Wi-Fi + SSH
+├── camera_web/          # Go console: home page (/), console (/diagnosis, /console), API, login, System tab
+│   ├── internal/        # camera (MediaMTX), gsm (SIM868 + modem lock), sensor (SHT45),
+│   │                    # audiomoth, pipeline (read-only view of Rodent-client), sysinfo (Pi health)
+│   ├── web/             # embedded UI: index.html, home.html, login.html, system.js, vendor/leaflet
+│   └── deploy/          # Windows/Linux/macOS deploy scripts, caddy/ (HTTPS proxy),
+│                        # mode/ (mode-switch + public-link units)
+├── scripts/             # setup_ssh_key.sh, create_pi_user.sh, setup_unit.sh,
+│                        # rodentcam-mode (modes + public link), package-pi.sh, pi-update/ (self-update)
+├── .github/workflows/   # pi-release.yml: tests + builds the Pi bundle, publishes pi-latest
+├── LICENSE              # MIT License
 └── README.md
 ```
 
 ---
 
-## Quick Overview (4 Steps)
+## Quick Overview
 
-1. **Wire the hardware** (Camera Module 3 + Adafruit SHT45 + Waveshare SIM868)
-2. **Flash the microSD card** using `flash_tui` (sets up Wi-Fi, Ethernet, user, and SSH automatically)
+1. **Wire the hardware** (Camera Module 3 + Adafruit SHT45 + Waveshare SIM868; optional AudioMoth)
+2. **Flash the microSD card** using `flash_tui` (sets up Wi-Fi, Ethernet, user, and SSH automatically), or write a plain OS with the official Raspberry Pi Imager and set it up by hand ([Step 2, Option B](#option-b--official-raspberry-pi-imager-plain-os-no-pre-configuration))
 3. **Find the Raspberry Pi's IP address** (via Wi-Fi or direct RJ45 Ethernet cable)
-4. **Deploy the Diagnosis Web Console** and open `http://<PI_IP>/` (home page) or `http://<PI_IP>/console` in your browser
+4. **Deploy the Diagnosis Web Console** and open `http://<PI_IP>/` in your browser (home page, then the console)
+5. *(Optional, for remote units)* **Tailscale** for private remote access, the **public HTTPS link** with login, and **automatic updates** from GitHub: see [SSH Keys & User Accounts](#ssh-keys--user-accounts-scripts-linuxmacos), [Public HTTPS](#optional--public-https-with-login-tailscale-funnel--caddy) and [Automatic Updates](#automatic-updates-push--pi-updates-itself)
+
+**Power matters.** Use a proper 5.1 V / 3 A supply on a short, thick cable, plugged straight into a wall socket (not a laptop port or power strip). A weak supply makes the Pi reset when the camera or modem starts (see [Quick Troubleshooting](#quick-troubleshooting)), and an abrupt power cut can corrupt files on the SD card. Run `sudo poweroff` and wait for the green LED to stop before unplugging.
+
+**Secrets.** This repository is public. Never commit the project server address, the upload token, passwords or `client.json`.
 
 ---
 
@@ -65,6 +87,8 @@ Always run `sudo poweroff` and unplug USB-C power before plugging/unplugging rib
 
 ## Step 2 — Flash the microSD Card (`flash_tui`)
 
+Two ways to get the OS onto the card: **Option A**, `flash_tui` below (writes the OS *and* the user, SSH and Wi-Fi settings), or **[Option B](#option-b--official-raspberry-pi-imager-plain-os-no-pre-configuration)**, the official Raspberry Pi Imager writing a plain OS with no configuration, which you then set up by hand.
+
 ### Prerequisites on Your Computer
 - Install [Rust](https://rustup.rs/) (`cargo` and `rustc`)
 - Download **Raspberry Pi OS Lite (64-bit, Trixie or Bookworm)** `.img.xz` and place it inside the `images/` folder.
@@ -93,6 +117,59 @@ sudo ./target/release/flash_tui
 5. **Confirm**: Type **`YES`** and press `Enter`. Wait until the progress bar prints **`DONE!`** before unplugging the card.
 
 Insert the microSD card into the Pi 4, power it on, and wait **60–90 seconds** on the very first boot.
+
+### Option B — Official Raspberry Pi Imager (plain OS, no pre-configuration)
+
+Use this if you prefer the official installer, cannot build `flash_tui`, or are following the standard Raspberry Pi instructions. You write the OS **without any settings** and do what `flash_tui` would have done by hand. The rest of this README (Steps 3 onwards) is the same.
+
+**1. Write the card**
+1. Install [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`brew install --cask raspberry-pi-imager` on macOS).
+2. **Device**: Raspberry Pi 4. **OS**: *Raspberry Pi OS Lite (64-bit)*, the latest release (this project runs on Debian 13 "Trixie"). **Storage**: your microSD card (check its size so you do not erase another disk).
+3. When Imager offers to **customise** the OS (hostname, user, Wi-Fi, SSH), choose **No / skip**. That writes a plain OS with no user, no Wi-Fi and SSH off.
+4. Write, wait for the **verification to finish**, and eject. Use a reader plugged straight into the computer; a flaky reader or hub gives "storage device not responding" errors mid-write.
+
+**2. First boot of a plain image**
+A plain image has no user and no SSH, so you must create them once. Pick one:
+
+- **Monitor and keyboard (simplest, most reliable)**: connect micro-HDMI and a USB keyboard, power on, and follow the on-screen first-boot dialog to create a username and password. Then run `sudo systemctl enable --now ssh` (or `sudo raspi-config` → Interface Options → SSH) and `ip -br addr` to see the address. Use Ethernet for this first boot (DHCP works with no setup).
+- **Headless, by editing the card**: after writing, the `bootfs` partition appears on your computer. Raspberry Pi OS Trixie configures itself on first boot from cloud-init files there. Put in `user-data` (replace the values; the hash comes from `openssl passwd -6 'your-password'`):
+  ```yaml
+  #cloud-config
+  hostname: sl-01
+  manage_etc_hosts: true
+  timezone: Asia/Colombo
+  enable_ssh: true
+  ssh_pwauth: true
+  users:
+    - name: sentinel
+      groups: [adm, dialout, audio, users, sudo, video, plugdev, input, gpio, spi, i2c, netdev, render]
+      shell: /bin/bash
+      sudo: ALL=(ALL) NOPASSWD:ALL
+      lock_passwd: false
+      passwd: "<paste the $6$... hash>"
+  runcmd:
+    - systemctl enable --now avahi-daemon
+    - systemctl enable --now ssh
+  ```
+  and leave `network-config` as it is (Ethernet DHCP). This is the same structure `flash_tui` writes (see `render_user_data` in `flash_tui/src/config.rs`, which has unit tests); the hand-typed version has **not** been field-tested, so if the Pi does not appear on the network after a few minutes, use the monitor-and-keyboard route and look at `cloud-init status --long`. Indentation matters in YAML, and the file must start with `#cloud-config`.
+
+**3. What `flash_tui` sets up, and the manual equivalent** (run on the Pi after your first login, or from your computer over SSH)
+
+| `flash_tui` does | By hand |
+|---|---|
+| Creates the user with sudo and hardware groups | The first-boot dialog, or `scripts/create_pi_user.sh <admin>@<pi> <user>` (adds `video`, `dialout`, `gpio`, `i2c`, `spi`, `plugdev`, `netdev`, … and your SSH key) |
+| Turns SSH on, installs your public key | `sudo systemctl enable --now ssh`, then `scripts/setup_ssh_key.sh <user>@<pi> <alias>` |
+| Sets the hostname | `scripts/setup_unit.sh <user>@<pi> sl-01` (also keeps it across reboots and fixes locale warnings), or `sudo hostnamectl set-hostname sl-01` |
+| Sets the time zone | `sudo timedatectl set-timezone Asia/Colombo` |
+| Wi-Fi country and networks | `sudo raspi-config nonint do_wifi_country LK`, then `sudo nmcli device wifi connect "<SSID>" password "<password>"` (repeat for each network; they are all remembered). Ethernet needs nothing. |
+| Enables `.local` name lookup | `sudo systemctl enable --now avahi-daemon` |
+
+**4. Hardware settings the console needs** (not done by either installer)
+- Enable I2C for the SHT45: `sudo raspi-config nonint do_i2c 0`, then `sudo reboot`.
+- Update the OS first: `sudo apt update && sudo apt full-upgrade -y`.
+- Optional: `scripts/setup_unit.sh <user>@<pi> <device-id> --tailscale` to install Tailscale for remote access.
+
+Then continue with [Step 3](#step-3--connect-to-the-pi--find-its-ip-address) to find the Pi and [Step 4](#step-4--deploy-the-hardware-diagnosis-console-camera_web) to deploy the console. Do not skip a safe shutdown (`sudo poweroff`) before removing power, whichever way the card was written.
 
 ---
 
@@ -365,9 +442,12 @@ Anyone with the link can reach the sign-in page, and a signed-in user can watch 
    - Pure-Go `/dev/hidraw*` USB HID driver (Open Acoustic Devices protocol): reads **Hardware UID**, **Firmware Version & Name**, **Battery / USB Power Voltage**, and **Internal RTC Clock & Drift**.
    - **Sync Clock & Blink LED** button sets the AudioMoth's internal RTC to the Pi's UTC clock and physically blinks the green LED on the board to confirm communication.
    - **USB Microphone Capture Test**: automatically activates if flashed with `AudioMoth-USB-Microphone` firmware (records a 4 s WAV sample, plots waveform + Peak/RMS dBFS, and plays back in browser).
-5. **System Tab**:
-   - **Dashboard**: **Mode** switch (`Demo mode` vs. `Monitoring mode`, persisted across reboots), **Raspberry Pi Health** (CPU usage, temperature, speed, memory, load, uptime, 15-minute trend charts, disk usage, and power/throttling status), **Services**, **Rodent-client** upload queue & modem status, **Updates** card, **Latest Captures**, and **Remote Access** URLs.
-   - **Logs & Config**: inspect service logs and current unit configuration.
+5. **System Tab** (Dashboard · Logs · Config):
+   - **Dashboard**: the mode switch ("Both systems running" / "Smooth video only"), **Raspberry Pi health** (CPU %, temperature, clock, memory, load, uptime, storage per filesystem, power / throttling status, 15-minute trend lines), all services with start-on-boot state, Rodent-client's upload queue and GSM signal, latest captures, the **Updates** card (installed vs. latest version, last and next check) and the remote-access addresses.
+   - **Logs**: the journal of each service (console, MediaMTX, Caddy, Rodent-client recorder / uploader / dashboard, Tailscale) and Rodent-client's own log, 50–1000 lines with auto-refresh.
+   - **Config**: console options (SIM number, modem device, I2C bus and SHT45 address, Rodent-client folder and URL, camera auto-on), saved to `console.json`; the console restarts to apply them.
+
+**Home page (`/`)** shows a card per system with live status. The Camera tab shows a **live preview from the Rodent-client recorder** (about 1 frame per second) while the recorder owns the camera.
 
 ---
 
@@ -439,7 +519,15 @@ The camera and the SIM868 modem can each be used by only one process, so the con
 | GSM shows `No AT response` or `/dev/ttyUSB0` missing | Check SIM868 jumpers are on **Position A**, cable is in a **blue USB 3.0 port** (data cable, not charge-only), and press **`PWRKEY`** for 2 seconds. |
 | GPS stays on `ACQUIRING` | Cold start takes 1–3 minutes. Place the GPS ceramic antenna facing upward near a window or outdoors. |
 | Check service logs on the Pi | `sudo journalctl -u rodentcam-web -u mediamtx -n 50` |
-| Another camera program (e.g. the Rodent-client recorder) fails with "camera in use" | Switch to monitoring mode via the **System** tab or `sudo rodentcam-mode monitoring` (or free the camera manually with `sudo systemctl disable --now mediamtx rodentcam-web`). Switch back with `sudo rodentcam-mode demo`. |
+| Another camera program (e.g. the Rodent-client recorder) fails with "camera in use", or the console says "Camera in use by Rodent-client" | Only one process can hold the camera. Use the **System → Dashboard** mode buttons or `sudo rodentcam-mode monitoring` (both systems; console shows a preview) / `sudo rodentcam-mode demo` (console only, smooth video). |
+| GSM tab says "Modem busy: Rodent-client is uploading" | Normal during an upload: the console waits for Rodent-client's modem lock, shows the last values and refreshes when the upload ends. The SMS test is refused meanwhile so an upload is never corrupted. |
+| The Pi resets every ~30 s soon after boot; kernel log shows `Undervoltage detected!`; `vcgencmd get_throttled` is not `0x0` | Power. The camera or modem start draws a burst that a weak supply or thin cable cannot hold. Use the official 5.1 V / 3 A supply (or a plain 5 V / 3 A charger, not a PD / fast-charge one), a short thick cable, a wall socket; try without the SIM868 to confirm. Persistent logs are on: `journalctl -b -1` shows the boot before a reset. |
+| After a power cut: empty files, `git fsck` errors, a Python module that imports "empty" | An abrupt cut can leave zero-length or truncated files on the SD card. Delete the `__pycache__` folders; for a git checkout remove the empty objects under `.git/objects`, `git fetch`, then `git reset --hard origin/<branch>` (ignored runtime files such as `client.json` are not touched). Always `sudo poweroff` before unplugging. |
+| Pi seems offline after you moved to another network | Tailscale is blocked on some networks (e.g. campus Wi-Fi: `controlplane.tailscale.com` answers "connection reset"), and the home LAN address is not visible from elsewhere. Switch to phone data or use the public link. Check `tailscale status` and `tailscale netcheck`. |
+| `Funnel is enabled, but the list of allowed nodes in the tailnet policy file does not include the one you are using` | The device carries a Tailscale tag (it then shows as `tagged-devices`). Approve Funnel for it with the link printed by `tailscale funnel`, or add a `funnel` node attribute for the tag in the tailnet policy. |
+| Map tiles show "403 Access blocked / not following the tile usage policy" | OpenStreetMap needs a Referer. The page and Caddy now send the origin (`Referrer-Policy: strict-origin-when-cross-origin`); `no-referrer` breaks the map. |
+| Login says "too many failed logins" | 5 wrong passwords in 5 minutes lock all logins for 2 minutes. Wait, then sign in again. |
+| The Updates card shows an old version, or "paused" | Auto-update is off on that unit (`/etc/rodentcam/update.conf` contains `ENABLED=0`) or the Pi cannot reach GitHub. `rodentcam-update --check`, `journalctl -u rodentcam-update`; re-enable with `sudo rm /etc/rodentcam/update.conf`. |
 
 ---
 
@@ -449,9 +537,15 @@ The camera and the SIM868 modem can each be used by only one process, so the con
 # Rust flash_tui tests
 cd flash_tui && cargo test
 
-# Go camera_web tests (Camera + SHT45 + SIM868/SMS)
-cd ../camera_web && go test -v ./...
+# Go camera_web tests: camera, SHT45, SIM868 + modem lock, AudioMoth, pipeline view,
+# Pi health parsers, login/JWT, mode switch, config, home routes
+cd ../camera_web && go vet ./... && go test ./...
+
+# Shell scripts: syntax check
+for f in ../scripts/rodentcam-mode ../scripts/package-pi.sh ../scripts/pi-update/*; do bash -n "$f"; done
 ```
+
+GitHub Actions runs `go vet` and `go test ./...` and builds the Pi bundle on every pull request. Hardware behaviour (camera, modem, I2C, power) can only be checked on a Pi: say what you ran and what still needs a device.
 
 ## License
 
