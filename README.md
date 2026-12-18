@@ -41,7 +41,7 @@ Only one process can hold the camera or the modem, so they either **share** them
 ## Quick Overview
 
 1. **Wire the hardware** (Camera Module 3 + Adafruit SHT45 + Waveshare SIM868; optional AudioMoth)
-2. **Flash the microSD card** using `flash_tui` (sets up Wi-Fi, Ethernet, user, and SSH automatically)
+2. **Flash the microSD card** using `flash_tui` (sets up Wi-Fi, Ethernet, user, and SSH automatically), or write a plain OS with the official Raspberry Pi Imager and set it up by hand ([Step 2, Option B](#option-b--official-raspberry-pi-imager-plain-os-no-pre-configuration))
 3. **Find the Raspberry Pi's IP address** (via Wi-Fi or direct RJ45 Ethernet cable)
 4. **Deploy the Diagnosis Web Console** and open `http://<PI_IP>/` in your browser (home page, then the console)
 5. *(Optional, for remote units)* **Tailscale** for private remote access, the **public HTTPS link** with login, and **automatic updates** from GitHub: see [SSH Keys & User Accounts](#ssh-keys--user-accounts-scripts-linuxmacos), [Public HTTPS](#optional--public-https-with-login-tailscale-funnel--caddy) and [Automatic Updates](#automatic-updates-push--pi-updates-itself)
@@ -87,6 +87,8 @@ Always run `sudo poweroff` and unplug USB-C power before plugging/unplugging rib
 
 ## Step 2 — Flash the microSD Card (`flash_tui`)
 
+Two ways to get the OS onto the card: **Option A**, `flash_tui` below (writes the OS *and* the user, SSH and Wi-Fi settings), or **[Option B](#option-b--official-raspberry-pi-imager-plain-os-no-pre-configuration)**, the official Raspberry Pi Imager writing a plain OS with no configuration, which you then set up by hand.
+
 ### Prerequisites on Your Computer
 - Install [Rust](https://rustup.rs/) (`cargo` and `rustc`)
 - Download **Raspberry Pi OS Lite (64-bit, Trixie or Bookworm)** `.img.xz` and place it inside the `images/` folder.
@@ -115,6 +117,59 @@ sudo ./target/release/flash_tui
 5. **Confirm**: Type **`YES`** and press `Enter`. Wait until the progress bar prints **`DONE!`** before unplugging the card.
 
 Insert the microSD card into the Pi 4, power it on, and wait **60–90 seconds** on the very first boot.
+
+### Option B — Official Raspberry Pi Imager (plain OS, no pre-configuration)
+
+Use this if you prefer the official installer, cannot build `flash_tui`, or are following the standard Raspberry Pi instructions. You write the OS **without any settings** and do what `flash_tui` would have done by hand. The rest of this README (Steps 3 onwards) is the same.
+
+**1. Write the card**
+1. Install [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (`brew install --cask raspberry-pi-imager` on macOS).
+2. **Device**: Raspberry Pi 4. **OS**: *Raspberry Pi OS Lite (64-bit)*, the latest release (this project runs on Debian 13 "Trixie"). **Storage**: your microSD card (check its size so you do not erase another disk).
+3. When Imager offers to **customise** the OS (hostname, user, Wi-Fi, SSH), choose **No / skip**. That writes a plain OS with no user, no Wi-Fi and SSH off.
+4. Write, wait for the **verification to finish**, and eject. Use a reader plugged straight into the computer; a flaky reader or hub gives "storage device not responding" errors mid-write.
+
+**2. First boot of a plain image**
+A plain image has no user and no SSH, so you must create them once. Pick one:
+
+- **Monitor and keyboard (simplest, most reliable)**: connect micro-HDMI and a USB keyboard, power on, and follow the on-screen first-boot dialog to create a username and password. Then run `sudo systemctl enable --now ssh` (or `sudo raspi-config` → Interface Options → SSH) and `ip -br addr` to see the address. Use Ethernet for this first boot (DHCP works with no setup).
+- **Headless, by editing the card**: after writing, the `bootfs` partition appears on your computer. Raspberry Pi OS Trixie configures itself on first boot from cloud-init files there. Put in `user-data` (replace the values; the hash comes from `openssl passwd -6 'your-password'`):
+  ```yaml
+  #cloud-config
+  hostname: sl-01
+  manage_etc_hosts: true
+  timezone: Asia/Colombo
+  enable_ssh: true
+  ssh_pwauth: true
+  users:
+    - name: sentinel
+      groups: [adm, dialout, audio, users, sudo, video, plugdev, input, gpio, spi, i2c, netdev, render]
+      shell: /bin/bash
+      sudo: ALL=(ALL) NOPASSWD:ALL
+      lock_passwd: false
+      passwd: "<paste the $6$... hash>"
+  runcmd:
+    - systemctl enable --now avahi-daemon
+    - systemctl enable --now ssh
+  ```
+  and leave `network-config` as it is (Ethernet DHCP). This is the same structure `flash_tui` writes (see `render_user_data` in `flash_tui/src/config.rs`, which has unit tests); the hand-typed version has **not** been field-tested, so if the Pi does not appear on the network after a few minutes, use the monitor-and-keyboard route and look at `cloud-init status --long`. Indentation matters in YAML, and the file must start with `#cloud-config`.
+
+**3. What `flash_tui` sets up, and the manual equivalent** (run on the Pi after your first login, or from your computer over SSH)
+
+| `flash_tui` does | By hand |
+|---|---|
+| Creates the user with sudo and hardware groups | The first-boot dialog, or `scripts/create_pi_user.sh <admin>@<pi> <user>` (adds `video`, `dialout`, `gpio`, `i2c`, `spi`, `plugdev`, `netdev`, … and your SSH key) |
+| Turns SSH on, installs your public key | `sudo systemctl enable --now ssh`, then `scripts/setup_ssh_key.sh <user>@<pi> <alias>` |
+| Sets the hostname | `scripts/setup_unit.sh <user>@<pi> sl-01` (also keeps it across reboots and fixes locale warnings), or `sudo hostnamectl set-hostname sl-01` |
+| Sets the time zone | `sudo timedatectl set-timezone Asia/Colombo` |
+| Wi-Fi country and networks | `sudo raspi-config nonint do_wifi_country LK`, then `sudo nmcli device wifi connect "<SSID>" password "<password>"` (repeat for each network; they are all remembered). Ethernet needs nothing. |
+| Enables `.local` name lookup | `sudo systemctl enable --now avahi-daemon` |
+
+**4. Hardware settings the console needs** (not done by either installer)
+- Enable I2C for the SHT45: `sudo raspi-config nonint do_i2c 0`, then `sudo reboot`.
+- Update the OS first: `sudo apt update && sudo apt full-upgrade -y`.
+- Optional: `scripts/setup_unit.sh <user>@<pi> <device-id> --tailscale` to install Tailscale for remote access.
+
+Then continue with [Step 3](#step-3--connect-to-the-pi--find-its-ip-address) to find the Pi and [Step 4](#step-4--deploy-the-hardware-diagnosis-console-camera_web) to deploy the console. Do not skip a safe shutdown (`sudo poweroff`) before removing power, whichever way the card was written.
 
 ---
 
