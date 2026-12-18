@@ -341,6 +341,8 @@ Your ISP may use carrier-grade NAT (router WAN address in `100.64.0.0/10`), so r
    ```
    Or manage Funnel manually with `sudo tailscale funnel --bg --tcp=443 tcp://127.0.0.1:8443` and `tailscale funnel status`. Turn it off with `sudo rodentcam-mode public off` (or `sudo tailscale funnel --tcp=443 off`).
 
+**Rodent-client dashboard (second public address).** `rodentcam-mode public on` also publishes its dashboard on **port 8443**: `https://<name>.ts.net:8443/` (Funnel only allows 443, 8443 and 10000). Its Config tab shows the project server address and upload token, so Caddy only lets requests through that carry a **console login** (`forward_auth` against `/api/me`): sign in at `https://<name>.ts.net/` first, then open the :8443 address; Rodent-client then asks for its own dashboard password too. Turn both addresses off with `sudo rodentcam-mode public off`.
+
 Anyone with the link can reach the sign-in page, and a signed-in user can watch the camera, see GPS, send SMS (SIM credit) and delete recordings — use a strong password.
 
 ---
@@ -413,6 +415,17 @@ One device, one name (`<device>.<tailnet>.ts.net` over Tailscale), two systems s
 | `/login`, `/api/logout` | Sign in / out |
 
 Tailscale gives each device a single name, so sub-names such as `console.<device>…` are not possible; the public Funnel link can use ports 443, 8443 and 10000. A custom domain (for example `rodentcam.example.org`) needs a domain you own, e.g. via a Cloudflare Tunnel.
+
+---
+
+## Running Both Systems at Once (console + Rodent-client)
+
+The camera and the SIM868 modem can each be used by only one process, so the console and Rodent-client used to need a mode switch. With a Rodent-client that supports the two opt-in settings below (our fork: <https://github.com/Kenura-R-Gunarathna/Rodent-client>, branch `feat/shared-camera-modem`) they run together:
+
+- **Camera**: Rodent-client's recorder keeps the camera and writes its newest frame to `/run/rodent-client/preview.jpg` (`recording.preview_path`, tmpfs, about once a second). The console's Camera tab shows that frame instead of opening the camera. Full-speed WebRTC video is only available in "Smooth video only" mode, which pauses recording.
+- **Modem**: the uploader holds an `flock` on `/run/rodent-client/modem.lock` (`modem_lock_path`) only while it is working and releases it for its idle sleep; the console takes the same lock for its short signal / GPS / SMS commands and shows "modem busy: uploading" with the last values while an upload runs. A missing lock file (original Rodent-client) falls back to staying off the modem while the uploader runs.
+
+`sudo rodentcam-mode monitoring` ("Both systems running" in the System tab) writes both settings into Rodent-client's `client.json` and restarts it if they changed. Both settings default to off in Rodent-client, so a unit that does not run the console behaves as before. Starting this mode starts uploading to the project server, so confirm the unit's server folder with the maintainer first. Not yet verified on hardware: interleaving of console commands with a live upload, and the preview rate under motion-detection load.
 
 ---
 

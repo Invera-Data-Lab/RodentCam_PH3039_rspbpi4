@@ -39,6 +39,13 @@ type Client struct {
 	BaseDir  string // e.g. /opt/Rodent-client
 	WebUIURL string // e.g. http://127.0.0.1:8080
 
+	// PreviewPath is the newest camera frame written by Rodent-client's recorder
+	// (recording.preview_path). It is how the console shows a live view while the
+	// recorder, not the console, owns the camera.
+	PreviewPath string
+	// PreviewMaxAge is how old that file may be before it no longer counts as live.
+	PreviewMaxAge time.Duration
+
 	// serviceActive reports whether a systemd unit is active (replaceable in tests).
 	serviceActive func(name string) bool
 	http          *http.Client
@@ -48,6 +55,8 @@ func New(baseDir, webUIURL string) *Client {
 	return &Client{
 		BaseDir:       baseDir,
 		WebUIURL:      strings.TrimRight(webUIURL, "/"),
+		PreviewPath:   "/run/rodent-client/preview.jpg",
+		PreviewMaxAge: 10 * time.Second,
 		serviceActive: systemdActive,
 		http:          &http.Client{Timeout: 5 * time.Second},
 	}
@@ -241,4 +250,20 @@ func (c *Client) ImagePath(queue, name string) (string, error) {
 		return "", errors.New("invalid image name")
 	}
 	return filepath.Join(dir, name), nil
+}
+
+// FreshPreview returns the preview file when the recorder wrote it recently
+// (so a stopped or hung recorder does not leave a frozen "live" picture).
+func (c *Client) FreshPreview() (string, bool) {
+	if c.PreviewPath == "" {
+		return "", false
+	}
+	info, err := os.Stat(c.PreviewPath)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return "", false
+	}
+	if time.Since(info.ModTime()) > c.PreviewMaxAge {
+		return "", false
+	}
+	return c.PreviewPath, true
 }

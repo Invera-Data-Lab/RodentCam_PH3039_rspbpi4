@@ -59,6 +59,9 @@ type statusResponse struct {
 	Sensor        sensor.Status      `json:"sensor"`
 	GSM           gsm.Status         `json:"gsm"`
 	AudioMoth     audiomoth.Status   `json:"audiomoth"`
+	// PipelinePreview: the recorder owns the camera and its latest frame is fresh, so the
+	// page shows that frame instead of a WebRTC stream.
+	PipelinePreview bool `json:"pipelinePreview"`
 }
 
 type recordingItem struct {
@@ -79,6 +82,8 @@ func main() {
 	gsmDev := flag.String("gsm-dev", gsm.DefaultDevice, "Serial device for Waveshare SIM868 USB modem")
 	simNumber := flag.String("sim-number", "+94768728494", "SIM card phone number installed in the SIM868 module")
 	pipelineDir := flag.String("pipeline-dir", "/opt/Rodent-client", "Rodent-client install folder (read-only view)")
+	modemLock := flag.String("modem-lock", "/run/rodent-client/modem.lock", "Rodent-client's modem lock file: share the SIM868 with its uploader between its jobs (empty = stay off the modem while it runs)")
+	previewPath := flag.String("preview-path", "/run/rodent-client/preview.jpg", "Camera frame written by Rodent-client's recorder, shown as the live view while it owns the camera (empty = off)")
 	pipelineURL := flag.String("pipeline-url", "http://127.0.0.1:8080", "Rodent-client dashboard URL (read-only view)")
 	flag.Parse()
 
@@ -108,6 +113,7 @@ func main() {
 		*startOn = *ccfg.CameraAutoOn
 	}
 	pipe := pipeline.New(*pipelineDir, *pipelineURL)
+	pipe.PreviewPath = *previewPath
 
 	settingsFile := filepath.Join(*dataDir, "settings.json")
 	recordDir := filepath.Join(*dataDir, "recordings")
@@ -136,7 +142,13 @@ func main() {
 
 	gsmMon := gsm.NewMonitor(*gsmDev, *simNumber)
 	// Never touch the modem while Rodent-client's uploader owns it.
+	// Fallback when there is no lock to take (an unmodified Rodent-client): stay off the
+	// modem while its uploader runs.
 	gsmMon.SetBusyCheck(pipe.ModemBusy)
+	if *modemLock != "" {
+		// Share with the uploader: take its lock for each short job.
+		gsmMon.SetLockPath(*modemLock)
+	}
 	gsmMon.Start(6*time.Second, stopBg)
 
 	audioMon := audiomoth.NewMonitor(audioDir)
@@ -276,6 +288,7 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/system", s.handleSystem)
 	mux.HandleFunc("/api/metrics", s.handleMetrics)
 	mux.HandleFunc("/api/pipeline/captures/", s.handlePipelineCapture)
+	mux.HandleFunc("/api/pipeline/preview.jpg", s.handlePipelinePreview)
 	mux.HandleFunc("/api/logs", s.handleLogs)
 	mux.HandleFunc("/api/mode", s.handleMode)
 	mux.HandleFunc("/api/console-config", s.handleConsoleConfig)
@@ -344,6 +357,7 @@ func (s *appServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		GSM:           s.gsmMon.Snapshot(),
 		AudioMoth:     s.audioMon.Snapshot(),
 	}
+	_, resp.PipelinePreview = s.pipe.FreshPreview()
 	writeJSON(w, http.StatusOK, resp)
 }
 

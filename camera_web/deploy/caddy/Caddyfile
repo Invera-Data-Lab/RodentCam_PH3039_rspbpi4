@@ -33,3 +33,33 @@
 		output file /var/log/caddy/rodentcam.log
 	}
 }
+
+# Rodent-client's dashboard (port 8080) on a second public port. Funnel allows
+# only 443, 8443 and 10000:
+#   sudo tailscale funnel --bg --tcp=8443 tcp://127.0.0.1:8444
+# Its Config tab shows the project server address and upload token, so it is
+# only reachable with a console login: forward_auth asks the console
+# (/api/me) first. Sign in at https://<host>/ then open https://<host>:8443/ -
+# the session cookie is shared between ports. Rodent-client then asks for its
+# own dashboard password as well.
+{$RODENTCAM_PUBLIC_HOST}:8444 {
+	bind 127.0.0.1
+	tls {
+		get_certificate tailscale
+	}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	forward_auth 127.0.0.1:80 {
+		uri /api/me
+	}
+	reverse_proxy 127.0.0.1:8080
+	log {
+		output file /var/log/caddy/rodentcam-pipeline.log
+	}
+}

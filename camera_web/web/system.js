@@ -179,11 +179,11 @@
     let confirmMonitoring = false;
     if (mode === "monitoring") {
       confirmMonitoring = confirm(
-        "Switch to MONITORING mode?\n\nRodent-client will start recording and uploading captures to the project server.\n" +
+        "Run BOTH systems?\n\nRodent-client will start recording and uploading captures to the project server.\n" +
         "Only continue if Hammad has confirmed this unit's folder on the server.\n\n" +
-        "The live camera, GPS and SMS test here stop until you switch back.");
+        "This console keeps working: live view becomes about 1 frame per second, and GPS / SMS use the modem between uploads.");
       if (!confirmMonitoring) return;
-    } else if (!confirm("Switch to DEMO mode?\n\nRodent-client recording and uploading stop; this console gets the camera and modem.")) {
+    } else if (!confirm("Smooth video only?\n\nRodent-client recording and uploading stop; this console gets the camera and modem for full-speed live video.")) {
       return;
     }
     const btns = [$("btnModeDemo"), $("btnModeMonitoring")];
