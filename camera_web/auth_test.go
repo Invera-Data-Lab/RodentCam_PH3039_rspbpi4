@@ -184,10 +184,10 @@ func TestSafeNextStaysOnSite(t *testing.T) {
 	for in, want := range map[string]string{
 		"/diagnosis":           "/diagnosis",
 		"/diagnosis?x=1":       "/diagnosis?x=1",
-		"https://evil.example": "/diagnosis",
-		"//evil.example":       "/diagnosis",
-		"/\\evil.example":      "/diagnosis",
-		"":                     "/diagnosis",
+		"https://evil.example": "/",
+		"//evil.example":       "/",
+		"/\\evil.example":      "/",
+		"":                     "/",
 	} {
 		if got := safeNext(in); got != want {
 			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)

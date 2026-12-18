@@ -64,7 +64,7 @@
       const err = document.getElementById("loginError");
       const next = new URLSearchParams(location.search).get("next") || "";
       // Only redirect within this site.
-      const target = next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/diagnosis";
+      const target = next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/";
 
       form.addEventListener("submit", async (e) => {
         e.preventDefault();

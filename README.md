@@ -386,6 +386,21 @@ Anyone who can push to `main` can change what runs on the Pis, so keep `main` pr
 
 ---
 
+## Pages and Addresses
+
+One device, one name (`<device>.<tailnet>.ts.net` over Tailscale), two systems separated by port:
+
+| Address | What |
+|---|---|
+| `/` | **Home page**: a card per system with live status (needs the console login) |
+| `/console` (= `/diagnosis`) | Diagnosis console: camera, GPS/SMS, sensors, AudioMoth, System tab |
+| `/monitor` | Rodent-client's dashboard. Redirects to `https://<name>:8443/` through the public link, or `http://<host>:8080/` on the tailnet/LAN |
+| `/login`, `/api/logout` | Sign in / out |
+
+Tailscale gives each device a single name, so sub-names such as `console.<device>…` are not possible; the public Funnel link can use ports 443, 8443 and 10000. A custom domain (for example `rodentcam.example.org`) needs a domain you own, e.g. via a Cloudflare Tunnel.
+
+---
+
 ## Quick Troubleshooting
 
 | Problem | Fix |
