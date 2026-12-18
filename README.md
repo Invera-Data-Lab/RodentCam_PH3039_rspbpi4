@@ -12,9 +12,9 @@ Everything works **headlessly** (no micro-HDMI cable or external monitor require
 .
 ├── images/          # Put your Raspberry Pi OS Lite image (.img / .img.xz) here (gitignored)
 ├── flash_tui/       # Cross-platform Rust TUI to flash & pre-configure Wi-Fi + SSH on microSD
-├── camera_web/      # Lightweight Go + MediaMTX Diagnosis Console (http://<pi-ip>/diagnosis)
+├── camera_web/      # Lightweight Go + MediaMTX Web UI (http://<pi-ip>/ and /console)
 │   └── deploy/      # One-command deploy scripts for Windows (.ps1) and Linux/macOS (.sh)
-├── scripts/         # SSH key, user account & unit setup helpers (Linux/macOS)
+├── scripts/         # SSH key, user account, unit setup, mode switch & Pi update helpers (Linux/macOS)
 ├── LICENSE          # MIT License
 └── README.md
 ```
@@ -26,7 +26,7 @@ Everything works **headlessly** (no micro-HDMI cable or external monitor require
 1. **Wire the hardware** (Camera Module 3 + Adafruit SHT45 + Waveshare SIM868)
 2. **Flash the microSD card** using `flash_tui` (sets up Wi-Fi, Ethernet, user, and SSH automatically)
 3. **Find the Raspberry Pi's IP address** (via Wi-Fi or direct RJ45 Ethernet cable)
-4. **Deploy the Diagnosis Web Console** and open `http://<PI_IP>/diagnosis` in your browser
+4. **Deploy the Diagnosis Web Console** and open `http://<PI_IP>/` (home page) or `http://<PI_IP>/console` in your browser
 
 ---
 
@@ -222,9 +222,11 @@ Plug a standard RJ45 Ethernet cable directly between your computer and the Raspb
    ```
 
 > **Switching between Wi-Fi and RJ45 Cable:** Nothing needs to be reconfigured on the Pi! Only the **IP address** changes:
-> - **Wi-Fi IP** (e.g. `192.168.1.21`) → open `http://192.168.1.21/diagnosis`
-> - **Windows RJ45 IP** (e.g. `192.168.137.50`) → open `http://192.168.137.50/diagnosis`
-> - **Linux RJ45 IP** (e.g. `10.42.0.70`) → open `http://10.42.0.70/diagnosis`
+> - **Wi-Fi IP** (e.g. `192.168.1.21`) → open `http://192.168.1.21/`
+> - **Windows RJ45 IP** (e.g. `192.168.137.50`) → open `http://192.168.137.50/`
+> - **Linux RJ45 IP** (e.g. `10.42.0.70`) → open `http://10.42.0.70/`
+>
+> *(Append `/console` or `/diagnosis` to jump straight to the diagnosis console.)*
 
 ---
 
@@ -291,9 +293,20 @@ cd camera_web/deploy
 ./deploy_to_pi.sh rodentcam@10.42.0.70 +94768728494
 ```
 
+### Enable Mode Switch, Auto-Updates, Watchdog & Persistent Logs (Recommended for Field Units)
+`deploy_to_pi` installs `mediamtx` and `rodentcam-web`. To also install `rodentcam-mode`, automatic GitHub updates (`rodentcam-update`), the 15 s hardware watchdog, and persistent logs on a new unit (once; afterwards it updates itself from `main`):
+```bash
+# From the repo root on your computer (Linux/macOS):
+scripts/package-pi.sh dist
+scp dist/rodentcam-pi-arm64.tar.gz sentinel@<pi>:/tmp/
+ssh -t sentinel@<pi> 'tar -xzf /tmp/rodentcam-pi-arm64.tar.gz -C /tmp && sudo /tmp/rodentcam-pi/bin/rodentcam-update --file /tmp/rodentcam-pi-arm64.tar.gz'
+```
+
 ### Open the Dashboard
 In any browser (laptop or phone on the same network), open:
-- **`http://<PI_IP>/diagnosis`** (for example `http://10.42.0.70/diagnosis`, `http://192.168.137.50/diagnosis`, or `http://raspbpi4.local/diagnosis`)
+- **`http://<PI_IP>/`** — **Home page** with live status cards for both systems (for example `http://10.42.0.70/`, `http://192.168.137.50/`, or `http://raspbpi4.local/`)
+- **`http://<PI_IP>/console`** (or `/diagnosis`) — **Diagnosis Console**
+- **`http://<PI_IP>/monitor`** — **Rodent-client dashboard**
 
 ---
 
@@ -324,16 +337,15 @@ Your ISP may use carrier-grade NAT (router WAN address in `100.64.0.0/10`), so r
    ```
 4. **Publish through Funnel** (Funnel must be allowed for the device in the Tailscale admin console):
    ```bash
-   sudo tailscale funnel --bg --tcp=443 tcp://127.0.0.1:8443
-   tailscale funnel status          # shows the public https://<name>.ts.net address
+   sudo rodentcam-mode public on     # persists across reboots; prints the https://<name>.ts.net URL
    ```
-   Turn it off with `sudo tailscale funnel --tcp=443 off`.
+   Or manage Funnel manually with `sudo tailscale funnel --bg --tcp=443 tcp://127.0.0.1:8443` and `tailscale funnel status`. Turn it off with `sudo rodentcam-mode public off` (or `sudo tailscale funnel --tcp=443 off`).
 
 Anyone with the link can reach the sign-in page, and a signed-in user can watch the camera, see GPS, send SMS (SIM credit) and delete recordings — use a strong password.
 
 ---
 
-## Step 5 — What You Can Check in `/diagnosis`
+## Step 5 — What You Can Check in `/console` (`/diagnosis`)
 
 1. **Camera Tab (Camera Module 3)**:
    - Low-latency hardware H.264 **WebRTC** live viewfinder
@@ -351,6 +363,9 @@ Anyone with the link can reach the sign-in page, and a signed-in user can watch 
    - Pure-Go `/dev/hidraw*` USB HID driver (Open Acoustic Devices protocol): reads **Hardware UID**, **Firmware Version & Name**, **Battery / USB Power Voltage**, and **Internal RTC Clock & Drift**.
    - **Sync Clock & Blink LED** button sets the AudioMoth's internal RTC to the Pi's UTC clock and physically blinks the green LED on the board to confirm communication.
    - **USB Microphone Capture Test**: automatically activates if flashed with `AudioMoth-USB-Microphone` firmware (records a 4 s WAV sample, plots waveform + Peak/RMS dBFS, and plays back in browser).
+5. **System Tab**:
+   - **Dashboard**: **Mode** switch (`Demo mode` vs. `Monitoring mode`, persisted across reboots), **Raspberry Pi Health** (CPU usage, temperature, speed, memory, load, uptime, 15-minute trend charts, disk usage, and power/throttling status), **Services**, **Rodent-client** upload queue & modem status, **Updates** card, **Latest Captures**, and **Remote Access** URLs.
+   - **Logs & Config**: inspect service logs and current unit configuration.
 
 ---
 
@@ -411,7 +426,7 @@ Tailscale gives each device a single name, so sub-names such as `console.<device
 | GSM shows `No AT response` or `/dev/ttyUSB0` missing | Check SIM868 jumpers are on **Position A**, cable is in a **blue USB 3.0 port** (data cable, not charge-only), and press **`PWRKEY`** for 2 seconds. |
 | GPS stays on `ACQUIRING` | Cold start takes 1–3 minutes. Place the GPS ceramic antenna facing upward near a window or outdoors. |
 | Check service logs on the Pi | `sudo journalctl -u rodentcam-web -u mediamtx -n 50` |
-| Another camera program (e.g. the Rodent-client recorder) fails with "camera in use" | MediaMTX holds the camera while running. Free it with `sudo systemctl disable --now mediamtx rodentcam-web`; start them again only for diagnosis with `sudo systemctl start mediamtx rodentcam-web`. |
+| Another camera program (e.g. the Rodent-client recorder) fails with "camera in use" | Switch to monitoring mode via the **System** tab or `sudo rodentcam-mode monitoring` (or free the camera manually with `sudo systemctl disable --now mediamtx rodentcam-web`). Switch back with `sudo rodentcam-mode demo`. |
 
 ---
 
