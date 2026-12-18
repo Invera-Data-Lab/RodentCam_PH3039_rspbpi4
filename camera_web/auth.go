@@ -328,7 +328,7 @@ func (a *sessionAuth) wrap(next http.Handler) http.Handler {
 // safeNext keeps redirects after login on this site.
 func safeNext(next string) string {
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
-		return "/diagnosis"
+		return "/"
 	}
 	return next
 }

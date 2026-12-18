@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -246,13 +247,19 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	}
 	staticHandler := http.FileServer(http.FS(sub))
 
-	// Redirect root and /dignosis alias -> /diagnosis (/camera removed)
+	// Home page and short routes. "/" is the home page (behind the login like everything else);
+	// /console and /monitor are easy-to-remember entries to the two systems.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" || r.URL.Path == "/dignosis" || r.URL.Path == "/dignosis/" {
+		switch r.URL.Path {
+		case "/":
+			s.serveHome(w, r)
+		case "/dignosis", "/dignosis/", "/console", "/console/":
 			http.Redirect(w, r, "/diagnosis", http.StatusFound)
-			return
+		case "/monitor", "/monitor/":
+			http.Redirect(w, r, monitorURL(r), http.StatusFound)
+		default:
+			http.NotFound(w, r)
 		}
-		http.NotFound(w, r)
 	})
 
 	// Serve index.html and static assets under /diagnosis
@@ -292,6 +299,31 @@ func (s *appServer) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/photos", s.handlePhotoUpload)
 	mux.HandleFunc("/api/recordings", s.handleRecordingsList)
 	mux.HandleFunc("/api/recordings/", s.handleRecordingItem)
+}
+
+func (s *appServer) serveHome(w http.ResponseWriter, r *http.Request) {
+	data, err := webFS.ReadFile("web/home.html")
+	if err != nil {
+		http.Error(w, "missing UI bundle", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(data)
+}
+
+// monitorURL is where Rodent-client's dashboard lives, derived from the address the
+// visitor used: through the public HTTPS link it is port 8443 of the same name (Funnel
+// publishes it there); on the tailnet or LAN it is port 8080 over plain HTTP.
+func monitorURL(r *http.Request) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		host = h
+	}
+	if isHTTPS(r) {
+		return "https://" + host + ":8443/"
+	}
+	return "http://" + host + ":8080/"
 }
 
 func (s *appServer) serveIndex(w http.ResponseWriter, r *http.Request) {

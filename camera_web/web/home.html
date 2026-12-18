@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RodentCam</title>
+  <style>
+    :root {
+      --canvas: #f4f6f9; --surface: #ffffff; --border: #e2e8f0; --ink: #1e293b; --muted: #64748b;
+      --blue: #2563eb; --green: #16a34a; --amber: #b45309; --red: #ef4444;
+      --shadow: 0 14px 40px rgba(15, 23, 42, 0.06), 0 2px 8px rgba(15, 23, 42, 0.03);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--canvas); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 18px 28px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: 0.08em; font-size: 0.95rem; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blue); }
+    .host { color: var(--muted); font-weight: 500; letter-spacing: 0; }
+    .logout { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 6px 14px;
+      font-size: 0.8rem; font-weight: 600; cursor: pointer; color: var(--ink); }
+    .logout:hover { border-color: var(--red); color: var(--red); }
+    main { max-width: 980px; margin: 0 auto; padding: 8px 20px 40px; }
+    h1 { font-size: 1.5rem; margin: 18px 0 4px; }
+    p.sub { margin: 0 0 22px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    a.card { display: block; text-decoration: none; color: inherit; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 22px; box-shadow: var(--shadow); padding: 24px; transition: border-color .15s, transform .15s; }
+    a.card:hover { border-color: var(--blue); transform: translateY(-2px); }
+    .card h2 { margin: 0 0 6px; font-size: 1.15rem; display: flex; align-items: center; gap: 10px; }
+    .card p { margin: 0 0 14px; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+    .chip { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em; padding: 3px 9px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--muted); }
+    .chip.ok { color: var(--green); border-color: rgba(22,163,74,.3); background: rgba(22,163,74,.08); }
+    .chip.warn { color: var(--amber); border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.09); }
+    .chip.err { color: var(--red); border-color: rgba(239,68,68,.3); background: rgba(239,68,68,.08); }
+    ul.facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 0.82rem; }
+    ul.facts li { display: flex; justify-content: space-between; border-bottom: 1px solid #edf1f7; padding-bottom: 6px; }
+    ul.facts span { color: var(--muted); }
+    ul.facts strong { font-variant-numeric: tabular-nums; }
+    .go { display: inline-block; margin-top: 14px; color: var(--blue); font-weight: 600; font-size: 0.86rem; }
+    .strip { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 16px 24px;
+      display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 0.84rem; color: var(--muted); box-shadow: var(--shadow); }
+    .strip b { color: var(--ink); }
+    footer { text-align: center; color: var(--muted); font-size: 0.76rem; padding: 18px; }
+    code { font-size: 0.78rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span>RODENTCAM <span class="host" id="host"></span></div>
+    <button class="logout" id="btnLogout" type="button">Log out</button>
+  </header>
+  <main>
+    <h1>Choose a system</h1>
+    <p class="sub">Two programs run on this Raspberry Pi. They share one address; this page is the way in to each.</p>
+    <div class="grid">
+      <a class="card" href="/console" id="cardConsole">
+        <h2>Diagnosis console <span class="chip" id="chipConsole">…</span></h2>
+        <p>Camera, GPS and SMS test, temperature sensor, AudioMoth, Pi health (CPU, memory, storage, power), logs and settings.</p>
+        <ul class="facts">
+          <li><span>Mode</span><strong id="fMode">—</strong></li>
+          <li><span>CPU / temperature</span><strong id="fCpu">—</strong></li>
+          <li><span>GSM signal</span><strong id="fSignal">—</strong></li>
+        </ul>
+        <span class="go">Open the console →</span>
+      </a>
+      <a class="card" href="/monitor" id="cardMonitor">
+        <h2>Rodent-client dashboard <span class="chip" id="chipMonitor">…</span></h2>
+        <p>The monitoring system: recorder and uploader status, the upload queue, its logs and configuration.</p>
+        <ul class="facts">
+          <li><span>Recorder / uploader</span><strong id="fServices">—</strong></li>
+          <li><span>Waiting to upload</span><strong id="fOutbox">—</strong></li>
+          <li><span>Uploaded / failed</span><strong id="fUploaded">—</strong></li>
+        </ul>
+        <span class="go">Open the dashboard →</span>
+      </a>
+    </div>
+    <div class="strip" id="strip"></div>
+  </main>
+  <footer>Short links: <code>/console</code> · <code>/monitor</code> · <code>/login</code></footer>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const set = (id, v) => { $(id).textContent = v; };
+      const chip = (id, cls, label) => { $(id).className = `chip ${cls}`; $(id).textContent = label; };
+      set("host", `· ${location.hostname}`);
+
+      $("btnLogout").addEventListener("click", async () => {
+        try { await fetch("/api/logout", { method: "POST" }); } finally { location.replace("/login"); }
+      });
+
+      async function load() {
+        try {
+          const [sysRes, metRes, gsmRes] = await Promise.all([fetch("/api/system"), fetch("/api/metrics"), fetch("/api/gsm")]);
+          if (sysRes.status === 401) { location.replace("/login?next=/"); return; }
+          const s = await sysRes.json();
+          const m = metRes.ok ? (await metRes.json()).current : null;
+          const g = gsmRes.ok ? await gsmRes.json() : null;
+
+          const units = Object.fromEntries((s.units || []).map((u) => [u.unit, u.active]));
+          const consoleUp = units["rodentcam-web"] === "active";
+          chip("chipConsole", consoleUp ? "ok" : "err", consoleUp ? "RUNNING" : "DOWN");
+          set("fMode", s.mode === "monitoring" ? "Both systems running" : s.mode === "demo" ? "Smooth video only" : s.mode);
+          if (m) set("fCpu", `${m.cpuPercent == null ? "--" : m.cpuPercent.toFixed(0)} % · ${m.cpuTempC == null ? "--" : m.cpuTempC.toFixed(0)} °C`);
+
+          const p = s.pipeline || {};
+          const rec = units["monitoring-pipeline-recorder"], upl = units["monitoring-pipeline-uploader"];
+          const both = rec === "active" && upl === "active";
+          if (!p.installed) chip("chipMonitor", "", "NOT INSTALLED");
+          else if (both) chip("chipMonitor", "ok", "RECORDING");
+          else if (rec === "active" || upl === "active") chip("chipMonitor", "warn", "PARTLY RUNNING");
+          else chip("chipMonitor", "warn", "STOPPED");
+          set("fServices", `${rec === "active" ? "on" : "off"} / ${upl === "active" ? "on" : "off"}`);
+          const w = p.webui || {};
+          set("fOutbox", w.outbox ? `${w.outbox.count} image${w.outbox.count === 1 ? "" : "s"}` : "—");
+          set("fUploaded", w.uploaded ? `${w.uploaded.count} / ${(w.failed || {}).count ?? 0}` : "—");
+          // Rodent-client reports signal only while its uploader has run; otherwise use the
+          // console's own reading of the modem (99 = unknown).
+          const piSig = (w.gsm || {}).signal;
+          const sig = typeof piSig === "number" ? piSig : (g && g.signalRssi <= 31 ? g.signalRssi : null);
+          set("fSignal", sig == null ? "—" : `${sig}/31${g && g.operator ? " · " + g.operator : ""}`);
+
+          const bits = [];
+          if (s.hostname) bits.push(`Device <b>${s.hostname}</b>`);
+          if (s.tailscaleIp) bits.push(`Tailscale <b>${s.tailscaleIp}</b>`);
+          if (m && m.throttled) bits.push(`Power <b>${m.throttled.underVoltageNow ? "under-voltage!" : "OK"}</b>`);
+          if (s.update && s.update.installed && s.update.installed !== "none") bits.push(`Version <b>${s.update.installed.slice(0, 12)}</b>`);
+          $("strip").innerHTML = bits.join(" · ");
+        } catch { /* offline: leave placeholders */ }
+      }
+      load();
+      setInterval(load, 10000);
+    })();
+  </script>
+</body>
+</html>
