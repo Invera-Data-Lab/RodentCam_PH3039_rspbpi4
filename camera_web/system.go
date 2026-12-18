@@ -437,3 +437,20 @@ func readUpdateInfo(ctx context.Context) updateInfo {
 	}
 	return u
 }
+
+// GET /api/pipeline/preview.jpg: the recorder's newest camera frame (live view
+// while Rodent-client owns the camera). 404 when it is not running.
+func (s *appServer) handlePipelinePreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p, ok := s.pipe.FreshPreview()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "no recent frame from the Rodent-client recorder")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "image/jpeg")
+	http.ServeFile(w, r, p)
+}

@@ -277,7 +277,24 @@ type Monitor struct {
 	// Rodent-client uploader). While busy, the monitor never opens the serial
 	// port: two programs sending AT commands on one line corrupt each other.
 	busy func() (bool, string)
+
+	// lockPath, if set, is Rodent-client's modem lock file. Instead of staying away from
+	// the modem altogether while the uploader runs, the monitor then takes the lock for
+	// each short job (a poll, an SMS) and waits its turn between the uploader's jobs.
+	lockPath string
 }
+
+// lockWait is how long a poll or SMS waits for the uploader to finish its current job.
+// Short on purpose: an upload can last minutes, and the page should say "busy" rather
+// than hang.
+var lockWait = 4 * time.Second
+
+// SetLockPath makes the monitor share the modem with Rodent-client through its lock
+// file (flock), replacing the all-or-nothing busy check.
+func (m *Monitor) SetLockPath(path string) { m.lockPath = path }
+
+const modemBusyUploading = "Modem busy: Rodent-client is uploading. The values below are the last ones read; they refresh when the upload is done."
+
 
 // SetBusyCheck installs a check that, while it returns true, keeps the
 // monitor off the serial port. reason is shown to the user.
@@ -339,7 +356,20 @@ func (m *Monitor) Snapshot() Status {
 
 // PollOnce queries the SIM868 over serial and updates cached diagnostics.
 func (m *Monitor) PollOnce() {
-	if busy, reason := m.isBusy(); busy {
+	coordinated := false // holding the uploader's lock: the all-or-nothing check is not needed
+	if m.lockPath != "" {
+		release, st := acquireModemLock(m.lockPath, lockWait)
+		if st == lockBusy {
+			m.stateMu.Lock()
+			m.status.InUse = true
+			m.status.Error = modemBusyUploading
+			m.stateMu.Unlock()
+			return
+		}
+		defer release()
+		coordinated = st == lockHeld
+	}
+	if busy, reason := m.isBusy(); busy && !coordinated {
 		m.stateMu.Lock()
 		m.status = Status{
 			Device:     m.device,
@@ -355,6 +385,7 @@ func (m *Monitor) PollOnce() {
 	m.serialMu.Lock()
 	st := m.pollLocked()
 	m.serialMu.Unlock()
+	st.InUse = false
 
 	m.stateMu.Lock()
 	m.status = st
@@ -368,7 +399,16 @@ func (m *Monitor) SendSMS(to, msg string) (SMSRecord, error) {
 		return SMSRecord{}, err
 	}
 
-	if busy, reason := m.isBusy(); busy {
+	skipBusyCheck := false
+	if m.lockPath != "" {
+		release, st := acquireModemLock(m.lockPath, lockWait)
+		if st == lockBusy {
+			return SMSRecord{}, fmt.Errorf("modem busy: Rodent-client is uploading; try again in a minute")
+		}
+		defer release()
+		skipBusyCheck = st == lockHeld
+	}
+	if busy, reason := m.isBusy(); busy && !skipBusyCheck {
 		return SMSRecord{}, fmt.Errorf("%s", reason)
 	}
 

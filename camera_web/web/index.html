@@ -97,6 +97,8 @@
             <!-- Center live WebRTC viewfinder -->
             <div class="viewfinder" id="videoWrap">
               <video id="video" autoplay playsinline muted></video>
+              <img id="pipePreview" class="pipe-preview hidden" alt="Live preview from the Rodent-client recorder" />
+              <div class="pipe-preview-note hidden" id="pipePreviewNote">Live preview from the Rodent-client recorder · about 1 frame per second</div>
 
               <div class="vf-hud-top">
                 <span class="vf-pill" id="vfRecBadge">
@@ -681,14 +683,14 @@
               <span class="chip" id="sysModeChip">—</span>
             </div>
             <div class="sys-mode-btns">
-              <button type="button" class="btn-soft-sm" id="btnModeDemo">Demo mode</button>
-              <button type="button" class="btn-soft-sm" id="btnModeMonitoring">Monitoring mode</button>
+              <button type="button" class="btn-soft-sm" id="btnModeMonitoring" title="Rodent-client records and uploads while this console stays fully usable">Both systems running</button>
+              <button type="button" class="btn-soft-sm" id="btnModeDemo" title="Pauses recording and uploading to give this console the camera and modem for smooth live video">Smooth video only</button>
             </div>
           </div>
           <p class="sys-note">
-            The camera and the SIM868 modem can only be used by one program at a time.
-            <strong>Demo</strong>: this console uses them (live camera, GPS, SMS test).
-            <strong>Monitoring</strong>: Rodent-client records and uploads to the project server; this console only shows its status.
+            <strong>Both systems running</strong>: Rodent-client records and uploads to the project server while this console keeps working:
+            the Camera tab shows the recorder's live frame (about 1 per second), and GPS, signal and the SMS test use the modem between uploads.
+            <strong>Smooth video only</strong>: pauses recording and uploading so this console can use the camera and modem directly (full-speed live video).
             The chosen mode is kept after a reboot.
           </p>
         </section>

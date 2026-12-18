@@ -200,3 +200,33 @@ func TestReadUpdateInfo(t *testing.T) {
 		t.Fatal("invalid status JSON must be ignored")
 	}
 }
+
+func TestPipelinePreviewEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	pc := pipeline.New(dir, "")
+	pc.PreviewPath = filepath.Join(dir, "preview.jpg")
+	s := &appServer{pipe: pc}
+
+	w := httptest.NewRecorder()
+	s.handlePipelinePreview(w, httptest.NewRequest(http.MethodGet, "/api/pipeline/preview.jpg", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("no frame yet: want 404, got %d", w.Code)
+	}
+
+	jpeg := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F'}
+	if err := os.WriteFile(pc.PreviewPath, jpeg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	s.handlePipelinePreview(w, httptest.NewRequest(http.MethodGet, "/api/pipeline/preview.jpg", nil))
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/jpeg" ||
+		w.Header().Get("Cache-Control") != "no-store" || w.Body.Len() != len(jpeg) {
+		t.Fatalf("fresh frame: got %d %q %q len=%d", w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"), w.Body.Len())
+	}
+
+	w = httptest.NewRecorder()
+	s.handlePipelinePreview(w, httptest.NewRequest(http.MethodPost, "/api/pipeline/preview.jpg", nil))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST: want 405, got %d", w.Code)
+	}
+}
