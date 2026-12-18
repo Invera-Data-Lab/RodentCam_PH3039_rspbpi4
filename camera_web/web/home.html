@@ -93,10 +93,11 @@
 
       async function load() {
         try {
-          const [sysRes, metRes] = await Promise.all([fetch("/api/system"), fetch("/api/metrics")]);
+          const [sysRes, metRes, gsmRes] = await Promise.all([fetch("/api/system"), fetch("/api/metrics"), fetch("/api/gsm")]);
           if (sysRes.status === 401) { location.replace("/login?next=/"); return; }
           const s = await sysRes.json();
           const m = metRes.ok ? (await metRes.json()).current : null;
+          const g = gsmRes.ok ? await gsmRes.json() : null;
 
           const units = Object.fromEntries((s.units || []).map((u) => [u.unit, u.active]));
           const consoleUp = units["rodentcam-web"] === "active";
@@ -115,8 +116,11 @@
           const w = p.webui || {};
           set("fOutbox", w.outbox ? `${w.outbox.count} image${w.outbox.count === 1 ? "" : "s"}` : "—");
           set("fUploaded", w.uploaded ? `${w.uploaded.count} / ${(w.failed || {}).count ?? 0}` : "—");
-          const sig = (w.gsm || {}).signal;
-          set("fSignal", typeof sig === "number" ? `${sig}/31` : "—");
+          // Rodent-client reports signal only while its uploader has run; otherwise use the
+          // console's own reading of the modem (99 = unknown).
+          const piSig = (w.gsm || {}).signal;
+          const sig = typeof piSig === "number" ? piSig : (g && g.signalRssi <= 31 ? g.signalRssi : null);
+          set("fSignal", sig == null ? "—" : `${sig}/31${g && g.operator ? " · " + g.operator : ""}`);
 
           const bits = [];
           if (s.hostname) bits.push(`Device <b>${s.hostname}</b>`);
