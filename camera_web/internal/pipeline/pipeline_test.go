@@ -143,3 +143,27 @@ func TestImagePathRejectsTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshPreviewOnlyWhenRecent(t *testing.T) {
+	dir := t.TempDir()
+	c := New(dir, "")
+	c.PreviewPath = filepath.Join(dir, "preview.jpg")
+	c.PreviewMaxAge = 5 * time.Second
+
+	if _, ok := c.FreshPreview(); ok {
+		t.Fatal("no file: no preview")
+	}
+	must(t, os.WriteFile(c.PreviewPath, []byte("\xff\xd8\xff"), 0o644))
+	if p, ok := c.FreshPreview(); !ok || p != c.PreviewPath {
+		t.Fatal("a just-written preview must count as live")
+	}
+	old := time.Now().Add(-time.Minute)
+	must(t, os.Chtimes(c.PreviewPath, old, old))
+	if _, ok := c.FreshPreview(); ok {
+		t.Fatal("a stale preview (recorder stopped) must not be shown as live")
+	}
+	c.PreviewPath = ""
+	if _, ok := c.FreshPreview(); ok {
+		t.Fatal("empty path disables the preview")
+	}
+}

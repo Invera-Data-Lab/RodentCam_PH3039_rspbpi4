@@ -250,6 +250,31 @@
   // =========================================================================
   // VIEW 1: CAMERA MODULE 3 + WEBRTC
   // =========================================================================
+  // While Rodent-client's recorder owns the camera the console cannot open it, so show the
+  // recorder's newest frame (written about once a second) instead of the WebRTC stream.
+  const pipePreview = document.getElementById("pipePreview");
+  const pipePreviewNote = document.getElementById("pipePreviewNote");
+  let pipePreviewTimer = null;
+  function refreshPipePreview() { pipePreview.src = `/api/pipeline/preview.jpg?t=${Date.now()}`; }
+  async function startPipePreview() {
+    if (pipePreviewTimer) return;
+    if (pc) await stopStream();
+    video.classList.add("hidden");
+    pipePreview.classList.remove("hidden");
+    pipePreviewNote.classList.remove("hidden");
+    setOverlay(false);
+    refreshPipePreview();
+    pipePreviewTimer = setInterval(refreshPipePreview, 1000);
+  }
+  function stopPipePreview() {
+    if (!pipePreviewTimer) return;
+    clearInterval(pipePreviewTimer);
+    pipePreviewTimer = null;
+    pipePreview.classList.add("hidden");
+    pipePreviewNote.classList.add("hidden");
+    video.classList.remove("hidden");
+  }
+
   function setOverlay(visible, title = "", sub = "", showReconnect = false) {
     videoOverlay.classList.toggle("hidden", !visible);
     if (title) overlayTitle.textContent = title;
@@ -1149,6 +1174,12 @@
       if (data.audiomoth) {
         navDotAudio.className = data.audiomoth.connected && !data.audiomoth.error ? "nav-dot ok" : "nav-dot warn";
       }
+
+      if (data.pipelinePreview) {
+        await startPipePreview();
+        return;
+      }
+      stopPipePreview();
 
       if (data.cameraEnabled && !pc && data.stream.ready) {
         startWebRTC();

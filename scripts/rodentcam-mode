@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Switch a RodentCam Pi between its two systems, and control its public link.
 # The camera and the SIM868 modem can only be used by one program at a time,
-# so only one mode runs.
+# so they are shared like this:
 #
-#   rodentcam-mode demo          Diagnosis console owns camera + modem (live
-#                                camera, GPS, SMS)
-#   rodentcam-mode monitoring    Rodent-client recorder + uploader own them
-#                                (protocol system); the console stays up as a
-#                                read-only viewer
+#   rodentcam-mode monitoring    BOTH systems run (the default once confirmed):
+#                                Rodent-client's recorder + uploader own the
+#                                camera and modem; the console shows the
+#                                recorder's live frame (~1 per second) and takes
+#                                the uploader's modem lock for its short signal /
+#                                GPS / SMS checks. Needs a Rodent-client that
+#                                supports preview_path / modem_lock_path (the
+#                                Kenura-R-Gunarathna fork); with the original it
+#                                still works, but the console stays off the
+#                                modem while the uploader runs.
+#   rodentcam-mode demo          Console only, with smooth WebRTC video: the
+#                                console owns camera + modem, recording and
+#                                uploading are paused
 #   rodentcam-mode public on     Publish the console (login page) and, behind the
 #                                same login, Rodent-client's dashboard on the
 #                                internet via Tailscale Funnel -> Caddy (HTTPS)
@@ -32,6 +40,9 @@ MODE_FILE=$STATE_DIR/mode
 PUBLIC_FILE=$STATE_DIR/public
 DEMO_UNITS=(mediamtx)
 MON_UNITS=(monitoring-pipeline-recorder monitoring-pipeline-uploader)
+CLIENT_JSON=/opt/Rodent-client/config/client.json
+MODEM_LOCK=/run/rodent-client/modem.lock
+PREVIEW_FILE=/run/rodent-client/preview.jpg
 ALWAYS_UNITS=(rodentcam-web caddy monitoring-pipeline-webui tailscaled)
 # Public port -> Caddy (TLS) site: 443 = console, 8443 = Rodent-client dashboard
 # (behind the console login). Funnel only allows 443, 8443 and 10000.
@@ -137,6 +148,33 @@ apply_public() {
   fi
 }
 
+# Point Rodent-client at the shared files (idempotent). Prints "changed" when it edited
+# client.json, so the caller can restart the services. Keys an older Rodent-client does
+# not know are simply ignored by it.
+ensure_sharing() {
+  [[ -f "$CLIENT_JSON" ]] || return 0
+  python3 - "$CLIENT_JSON" "$MODEM_LOCK" "$PREVIEW_FILE" <<'PY'
+import json, os, sys
+path, lock, preview = sys.argv[1:4]
+c = json.load(open(path))
+rec = c.setdefault("recording", {})
+changed = False
+if c.get("modem_lock_path") != lock:
+    c["modem_lock_path"] = lock; changed = True
+if rec.get("preview_path") != preview:
+    rec["preview_path"] = preview; changed = True
+if changed:
+    st = os.stat(path)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(c, f, indent=2); f.write("\n")
+    os.chmod(tmp, st.st_mode & 0o777)
+    os.chown(tmp, st.st_uid, st.st_gid)
+    os.replace(tmp, path)
+    print("changed")
+PY
+}
+
 case "$CMD" in
   public)
     echo "$ARG" > "$PUBLIC_FILE"
@@ -154,7 +192,13 @@ case "$CMD" in
       [[ "$ans" == yes ]] || { echo "Cancelled."; exit 1; }
     fi
     stop_units "${DEMO_UNITS[@]}"
+    CHANGED="$(ensure_sharing || true)"
     start_units "${ALWAYS_UNITS[@]}" "${MON_UNITS[@]}"
+    if [[ "$CHANGED" == changed ]]; then
+      # They were already running with the old settings: restart to pick the new ones up.
+      for u in "${MON_UNITS[@]}"; do unit_exists "$u" && systemctl restart "$u" >/dev/null 2>&1 || true; done
+      echo "  Rodent-client configured to share the camera preview and modem lock."
+    fi
     echo "$CMD" > "$MODE_FILE"
     echo "Switched to $CMD mode (kept after reboot)."
     ;;
