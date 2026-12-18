@@ -8,7 +8,8 @@
 #   rodentcam-mode monitoring    Rodent-client recorder + uploader own them
 #                                (protocol system); the console stays up as a
 #                                read-only viewer
-#   rodentcam-mode public on     Publish the console (login page) on the
+#   rodentcam-mode public on     Publish the console (login page) and, behind the
+#                                same login, Rodent-client's dashboard on the
 #                                internet via Tailscale Funnel -> Caddy (HTTPS)
 #   rodentcam-mode public off    Remove the public link
 #   rodentcam-mode apply-public  Re-apply the saved public setting (run at boot
@@ -32,7 +33,10 @@ PUBLIC_FILE=$STATE_DIR/public
 DEMO_UNITS=(mediamtx)
 MON_UNITS=(monitoring-pipeline-recorder monitoring-pipeline-uploader)
 ALWAYS_UNITS=(rodentcam-web caddy monitoring-pipeline-webui tailscaled)
-FUNNEL_TARGET="tcp://127.0.0.1:8443" # Caddy (TLS) in front of the console
+# Public port -> Caddy (TLS) site: 443 = console, 8443 = Rodent-client dashboard
+# (behind the console login). Funnel only allows 443, 8443 and 10000.
+FUNNEL_PORTS=(443 8443)
+declare -A FUNNEL_TARGET=([443]="tcp://127.0.0.1:8443" [8443]="tcp://127.0.0.1:8444")
 
 USAGE="Usage: rodentcam-mode demo|monitoring [--yes] | public on|off | apply-public | status"
 
@@ -91,7 +95,9 @@ show_status() {
   done
   local saved; saved=$(cat "$PUBLIC_FILE" 2>/dev/null || echo off)
   if funnel_is_on; then
-    echo "  public link: ON  $(public_url)/diagnosis  (saved: $saved)"
+    echo "  public link: ON  (saved: $saved)"
+    echo "    console:          $(public_url)/diagnosis"
+    echo "    Rodent-client:    $(public_url):8443/   (sign in to the console first)"
   else
     echo "  public link: off (saved: $saved)"
   fi
@@ -120,10 +126,14 @@ apply_public() {
   if [[ "$want" == on ]]; then
     unit_exists caddy && systemctl enable --now caddy >/dev/null 2>&1 || true
     if ! wait_tailscale; then echo "  warning: Tailscale not connected; public link not applied"; return 1; fi
-    tailscale funnel --bg --tcp=443 "$FUNNEL_TARGET" >/dev/null 2>&1 \
-      || { echo "  warning: could not start the public link (is Funnel allowed for this device?)"; return 1; }
+    local port rc=0
+    for port in "${FUNNEL_PORTS[@]}"; do
+      tailscale funnel --bg --tcp="$port" "${FUNNEL_TARGET[$port]}" >/dev/null 2>&1 \
+        || { echo "  warning: could not publish port $port (is Funnel allowed for this device?)"; rc=1; }
+    done
+    return $rc
   else
-    tailscale funnel --tcp=443 off >/dev/null 2>&1 || true
+    for port in "${FUNNEL_PORTS[@]}"; do tailscale funnel --tcp="$port" off >/dev/null 2>&1 || true; done
   fi
 }
 
