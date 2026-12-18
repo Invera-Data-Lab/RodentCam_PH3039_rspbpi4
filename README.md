@@ -329,6 +329,8 @@ Your ISP may use carrier-grade NAT (router WAN address in `100.64.0.0/10`), so r
    ```
    Turn it off with `sudo tailscale funnel --tcp=443 off`.
 
+**Rodent-client dashboard (second public address).** `rodentcam-mode public on` also publishes its dashboard on **port 8443**: `https://<name>.ts.net:8443/` (Funnel only allows 443, 8443 and 10000). Its Config tab shows the project server address and upload token, so Caddy only lets requests through that carry a **console login** (`forward_auth` against `/api/me`): sign in at `https://<name>.ts.net/` first, then open the :8443 address; Rodent-client then asks for its own dashboard password too. Turn both addresses off with `sudo rodentcam-mode public off`.
+
 Anyone with the link can reach the sign-in page, and a signed-in user can watch the camera, see GPS, send SMS (SIM credit) and delete recordings — use a strong password.
 
 ---
